@@ -499,6 +499,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         News.get(getContext()).addListener(this);
         Evening.get(getContext()).addListener(this);
         onEvening();
+        loadDrawerBg();
         data.refreshIfStale();
         recs.refreshIfStale();
         News.get(getContext()).refreshIfStale();
@@ -3201,6 +3202,34 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (fading && bgFrom != null) drawLightImage(c, bgFrom, bgTo == null ? 1 - e : 1);
         if (bgTo != null) drawLightImage(c, bgTo, fading ? e : 1);
         imagePaint.setColorFilter(null);
+        // The drawer's own background (a dark abstract gradient, Unsplash: Codioful) fades in over the photo as it opens
+        float d = Ui.clamp(drawer.value);
+        if (drawerBg != null && d > 0.004f) {
+            imagePaint.setAlpha(Math.round(255 * d));
+            c.drawBitmap(drawerBg, null, screen, imagePaint);
+            imagePaint.setAlpha(255);
+        }
+    }
+
+    private Bitmap drawerBg;
+
+    /** Loads the drawer's background once, off the UI thread, at the screen's size. */
+    private void loadDrawerBg() {
+        if (drawerBg != null) return;
+        final android.content.Context ctx = getContext();
+        new Thread(() -> {
+            try (java.io.InputStream in = ctx.getAssets().open("drawer-bg.jpg")) {
+                Bitmap b = android.graphics.BitmapFactory.decodeStream(in);
+                if (b == null) return;
+                Bitmap hw = Backdrop.gpu(b);   // one texture, nothing held in the process
+                handler.post(() -> {
+                    drawerBg = hw;
+                    sky.invalidate();
+                });
+            } catch (Exception e) {
+                AppLog.w("drawer background: " + e.getMessage());
+            }
+        }, "drawer-bg").start();
     }
 
     private void drawLightImage(Canvas c, Backdrop b, float alpha) {

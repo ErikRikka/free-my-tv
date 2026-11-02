@@ -45,7 +45,9 @@ final class EveningShelf {
     private String built = "";
     final RectF card = new RectF(), list = new RectF();
     private final RectF[] posterRects = rects(POSTERS), rowRects = rects(MAX_ROWS + 1), listRects = rects(7);
-    private final String[] posterTitle = new String[POSTERS], posterWhy = new String[POSTERS], rowTitle = new String[7], rowWhy = new String[7];
+    private final String[] posterTitle = new String[POSTERS], posterWhy = new String[POSTERS], rowTitle = new String[7], listTitle = new String[7];
+    // "Why it's funny", wrapped to 2 lines in the width left between the cover and the check button
+    private final android.text.StaticLayout[] rowWhy = new android.text.StaticLayout[7], listWhy = new android.text.StaticLayout[7];
     Spring[] focus = springs(ALL + 1), listFocus = springs(7);
     private float k = 1;
     private int visiblePosters = COLS;   // as many as the layout has room for
@@ -154,7 +156,20 @@ final class EveningShelf {
         float lt = listArea.top + 78 * k, lh = (listArea.bottom - 24 * k - lt) / 7;
         for (int i = 0; i < 7; i++) listRects[i].set(listArea.left + pad, lt + i * lh, listArea.right - pad, lt + i * lh + lh - 6 * k);
         prepareText();
+        // The pictures are shaped to their cells' size: cells of another size get them shaped again (not stretched)
+        if (Math.round(posterRects[0].width()) != shapedPosterW || Math.round(rowRects[0].height()) != shapedRowH) {
+            shapedPosterW = Math.round(posterRects[0].width());
+            shapedRowH = Math.round(rowRects[0].height());
+            synchronized (images) {
+                for (Bitmap b : images.values()) b.recycle();
+                images.clear();
+            }
+            for (EveningPicks.Item i : posters) want(i.image, true);
+            for (EveningPicks.Item i : cringe) want(i.image, false);
+        }
     }
+
+    private int shapedPosterW = -1, shapedRowH = -1;
 
     private void prepareText() {
         tonightLabel = Ui.tr("Para esta noite", "Tonight");
@@ -162,14 +177,13 @@ final class EveningShelf {
         cringeLabel = Ui.tr("Cringe para esta noite", "Cringe for tonight");
         allLabel = String.format(Ui.tr("Todas as %d dicas  ›", "All %d tips  ›"), listCount());
         tipOnly = Ui.tr("só dica", "tip only");
-        seenLabel = "✓ " + Ui.tr("Vi", "Watched");
+        seenLabel = "✓";
         seenW = small.measureText(seenLabel);
         tonightW = head.measureText(tonightLabel);
         vhsW = chip.measureText("VHS");
         allW = small.measureText(allLabel);
         tipOnlyW = small.measureText(tipOnly);
-        float pill = small.measureText("✓ " + Ui.tr("Vi", "Watched")) + 60 * k;
-        float pw = posterRects[0].width() - 24 * k, rw = rowRects[0].width() - 140 * k - pill, lw = listRects[0].width() - 140 * k - pill;
+        float pw = posterRects[0].width() - 24 * k, rw = textWidth(rowRects[0]), lw = textWidth(listRects[0]);
         for (int i = 0; i < POSTERS; i++) {
             EveningPicks.Item p = i < posters.size() ? posters.get(i) : null;
             posterTitle[i] = p == null ? "" : TextUtils.ellipsize(p.title, title, Math.max(1, pw), TextUtils.TruncateAt.END).toString();
@@ -177,11 +191,22 @@ final class EveningShelf {
         }
         for (int i = 0; i < 7; i++) {
             EveningPicks.Item c = i < cringe.size() ? cringe.get(i) : null;
-            float width = i < MAX_ROWS ? Math.min(rw, lw) : lw;
-            rowTitle[i] = c == null ? "" : TextUtils.ellipsize(c.title, title, Math.max(1, i < MAX_ROWS ? rw : lw), TextUtils.TruncateAt.END).toString();
-            rowWhy[i] = c == null ? "" : TextUtils.ellipsize(c.why, why, Math.max(1, i < MAX_ROWS ? rw : lw), TextUtils.TruncateAt.END).toString();
-            if (width <= 0) rowTitle[i] = rowWhy[i] = "";
+            rowTitle[i] = c == null || rw <= 0 ? "" : TextUtils.ellipsize(c.title, title, rw, TextUtils.TruncateAt.END).toString();
+            listTitle[i] = c == null || lw <= 0 ? "" : TextUtils.ellipsize(c.title, title, lw, TextUtils.TruncateAt.END).toString();
+            rowWhy[i] = c == null || rw <= 0 ? null : wrap(c.why, rw);
+            listWhy[i] = c == null || lw <= 0 ? null : wrap(c.why, lw);
         }
+    }
+
+    /** The room for text in a row: after the 16:9 cover, before the round check button. */
+    private float textWidth(RectF r) {
+        float th = r.height() - 10 * k, tw = th * 16 / 9, check = Math.min(44 * k, r.height() - 16 * k);
+        return r.width() - (5 * k + tw + 16 * k) - (12 * k + check + 18 * k);
+    }
+
+    private android.text.StaticLayout wrap(String text, float width) {
+        return android.text.StaticLayout.Builder.obtain(text, 0, text.length(), why, Math.max(1, Math.round(width)))
+                .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END).setLineSpacing(0, 1.05f).setIncludePad(false).build();
     }
 
     boolean step(float dt) {
@@ -219,7 +244,7 @@ final class EveningShelf {
         c.drawText("VHS", sx + 8 * k, base - 2 * k, chip);
         head.setColor(night ? 0xFFFAC775 : 0xFF854F0B);
         c.drawText(cringeLabel, sx + cw + 12 * k, base, head);
-        for (int i = 0; i < rowCount(); i++) drawRow(c, rowRects[i], i, focus[ROW0 + i].value, ink, night, checkFocused && focus[ROW0 + i].target > 0.5f);
+        for (int i = 0; i < rowCount(); i++) drawRow(c, rowRects[i], i, false, focus[ROW0 + i].value, ink, night, checkFocused && focus[ROW0 + i].target > 0.5f);
         if (hasAll()) {
             float f = Ui.clamp(focus[ALL].value);
             RectF r = rowRects[MAX_ROWS];
@@ -246,7 +271,7 @@ final class EveningShelf {
         c.drawText("VHS", list.left + pad + 8 * k, base - 2 * k, chip);
         head.setColor(night ? 0xFFFAC775 : 0xFF854F0B);
         c.drawText(cringeLabel, list.left + pad + cw + 12 * k, base, head);
-        for (int i = 0; i < listCount(); i++) drawRow(c, listRects[i], i, listFocus[i].value, ink, night, checkFocused && listFocus[i].target > 0.5f);
+        for (int i = 0; i < listCount(); i++) drawRow(c, listRects[i], i, true, listFocus[i].value, ink, night, checkFocused && listFocus[i].target > 0.5f);
     }
 
     private void drawPoster(Canvas c, int i) {
@@ -279,7 +304,7 @@ final class EveningShelf {
         c.restore();
     }
 
-    private void drawRow(Canvas c, RectF r, int i, float focusValue, int ink, boolean night, boolean onCheck) {
+    private void drawRow(Canvas c, RectF r, int i, boolean inList, float focusValue, int ink, boolean night, boolean onCheck) {
         float f = Ui.clamp(focusValue);
         if (onCheck) f = Math.min(f, 0.35f);   // the row stays lit, the button takes the white
         if (f > 0.01f) {
@@ -298,20 +323,28 @@ final class EveningShelf {
             c.drawRoundRect(tmp, 8 * k, 8 * k, fill);
         }
         float x = tmp.right + 16 * k;
+        android.text.StaticLayout w = inList ? listWhy[i] : rowWhy[i];
+        float textH = title.getTextSize() * 1.25f + (w == null ? 0 : w.getHeight());
+        float top = r.centerY() - textH / 2;   // title and its 1–2 lines, centered in the row
         title.setColor(f > 0.5f ? 0xFF111114 : ink);
-        why.setColor(f > 0.5f ? 0xFF854F0B : night ? 0xFFFAC775 : 0xFF854F0B);
-        c.drawText(rowTitle[i], x, r.top + r.height() * 0.44f, title);
-        c.drawText(rowWhy[i], x, r.top + r.height() * 0.80f, why);
-        // "✓ Watched": a pill at the row's end, white when it has the focus (→ from the row)
-        float pw = seenW + 32 * k, ph = Math.min(38 * k, r.height() - 16 * k);
-        tmp.set(r.right - 10 * k - pw, r.centerY() - ph / 2, r.right - 10 * k, r.centerY() + ph / 2);
+        c.drawText(inList ? listTitle[i] : rowTitle[i], x, top + title.getTextSize(), title);
+        if (w != null) {
+            why.setColor(f > 0.5f ? 0xFF854F0B : night ? 0xFFFAC775 : 0xFF854F0B);
+            c.save();
+            c.translate(x, top + title.getTextSize() * 1.25f);
+            w.draw(c);
+            c.restore();
+        }
+        // The check: a round button at the row's end, white when it has the focus (→ from the row)
+        float d = Math.min(44 * k, r.height() - 16 * k);
+        tmp.set(r.right - 12 * k - d, r.centerY() - d / 2, r.right - 12 * k, r.centerY() + d / 2);
         fill.setColor(onCheck ? 0xFFFFFFFF : f > 0.5f ? 0x1A111114 : Ui.alpha(ink, 0.12f));
-        c.drawRoundRect(tmp, ph / 2, ph / 2, fill);
+        c.drawOval(tmp, fill);
         small.setColor(onCheck || f > 0.5f ? 0xFF111114 : Ui.alpha(ink, 0.8f));
-        c.drawText(seenLabel, tmp.left + 16 * k, tmp.centerY() + 6 * k, small);
+        c.drawText(seenLabel, tmp.centerX() - seenW / 2, tmp.centerY() + 7 * k, small);
         if (!item.playable()) {
             small.setColor(f > 0.5f ? 0x99111114 : Ui.alpha(ink, 0.5f));
-            c.drawText(tipOnly, tmp.left - 14 * k - tipOnlyW, r.top + r.height() * 0.44f, small);
+            c.drawText(tipOnly, r.right - 12 * k - d - 14 * k - tipOnlyW, r.top + 30 * k, small);
         }
     }
 
@@ -329,7 +362,7 @@ final class EveningShelf {
         io.execute(() -> {
             Bitmap shaped = null;
             try {
-                Bitmap src = fetch(url, poster ? 900 : 500);
+                Bitmap src = fetch(url, poster ? 900 : 1000);   // covers big enough for the taller rows
                 if (src != null) {
                     shaped = poster ? poster(src, pw, ph, 14 * scale) : cover(src, tw, th, 8 * scale);
                     src.recycle();
