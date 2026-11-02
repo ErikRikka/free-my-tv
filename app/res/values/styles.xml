@@ -7,6 +7,11 @@
         <item name="android:windowBackground">@color/home_background</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowShowWallpaper">false</item>
+        <!-- Opaque, said out loud: some TVs' default theme leaves it translucent, and an app left under the home screen
+             then stays visible and keeps playing (a film went on behind the menus, the remote steering the menus). -->
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowSwipeToDismiss">false</item>
         <item name="android:colorBackgroundCacheHint">@null</item>
     </style>
 </resources>

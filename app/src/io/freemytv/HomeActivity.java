@@ -38,6 +38,18 @@ public class HomeActivity extends Activity {
         home = new HomeView(this);
         setContentView(home);
         getWindow().setBackgroundDrawable(null);
+        occludeBelow();
+    }
+
+    /** The home screen covers what's under it, so the app left there stops (and stops playing). */
+    private void occludeBelow() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            try {
+                setTranslucent(false);
+            } catch (RuntimeException e) {
+                AppLog.w("home: opaque: " + e.getMessage());
+            }
+        }
     }
 
     @Override protected void onResume() {
@@ -48,6 +60,7 @@ public class HomeActivity extends Activity {
             recreate();   // a new language or city: draw everything again
             return;
         }
+        occludeBelow();
         if (home != null) home.resume();
     }
 
