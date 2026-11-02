@@ -31,7 +31,9 @@ import java.util.concurrent.Executors;
  */
 final class EveningShelf {
     static final int AMBER = 0xFFEF9F27, AMBER_INK = 0xFF412402;
-    private static final int MAX_ROWS = 3;
+    /** Focus indexes: posters 0–7 (two rows of 4), the shelf's rows 8–12, "All N tips" 13. */
+    static final int POSTERS = 8, COLS = 4, ROWS = 5, ROW0 = POSTERS, ALL = ROW0 + ROWS;
+    private static final int MAX_ROWS = ROWS;
 
     private final Runnable changed;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -42,10 +44,11 @@ final class EveningShelf {
     private List<EveningPicks.Item> posters = new ArrayList<>(), cringe = new ArrayList<>();
     private String built = "";
     final RectF card = new RectF(), list = new RectF();
-    private final RectF[] posterRects = rects(4), rowRects = rects(MAX_ROWS + 1), listRects = rects(7);
-    private final String[] posterTitle = new String[4], posterWhy = new String[4], rowTitle = new String[7], rowWhy = new String[7];
-    Spring[] focus = springs(4 + MAX_ROWS + 1), listFocus = springs(7);
+    private final RectF[] posterRects = rects(POSTERS), rowRects = rects(MAX_ROWS + 1), listRects = rects(7);
+    private final String[] posterTitle = new String[POSTERS], posterWhy = new String[POSTERS], rowTitle = new String[7], rowWhy = new String[7];
+    Spring[] focus = springs(ALL + 1), listFocus = springs(7);
     private float k = 1;
+    private int visiblePosters = COLS;   // as many as the layout has room for
     // Built when the picks or the layout change, so drawing allocates nothing
     private String tonightLabel = "", builtLabel = "", cringeLabel = "", allLabel = "", tipOnly = "", seenLabel = "";
     private float tonightW, vhsW, allW, tipOnlyW, seenW;
@@ -71,7 +74,7 @@ final class EveningShelf {
     }
 
     int posterCount() {
-        return posters.size();
+        return Math.min(posters.size(), visiblePosters);
     }
 
     int rowCount() {
@@ -89,8 +92,8 @@ final class EveningShelf {
 
     /** Focus index → the pick it stands for (null for "All N tips"). Posters 0–3, rows 4–6, "All" 7. */
     EveningPicks.Item at(int index) {
-        if (index < 4) return index < posters.size() ? posters.get(index) : null;
-        int r = index - 4;
+        if (index < ROW0) return index < posters.size() ? posters.get(index) : null;
+        int r = index - ROW0;
         return r < rowCount() ? cringe.get(r) : null;
     }
 
@@ -99,11 +102,11 @@ final class EveningShelf {
     }
 
     RectF rectOf(int index) {
-        return index < 4 ? posterRects[index] : rowRects[index - 4];
+        return index < ROW0 ? posterRects[index] : rowRects[index - ROW0];
     }
 
     void setPicks(List<EveningPicks.Item> p, List<EveningPicks.Item> c, long builtAt) {
-        posters = new ArrayList<>(p.subList(0, Math.min(4, p.size())));
+        posters = new ArrayList<>(p.subList(0, Math.min(POSTERS, p.size())));
         cringe = new ArrayList<>(c.subList(0, Math.min(7, c.size())));
         built = builtAt <= 0 ? "" : new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(new java.util.Date(builtAt));
         prepareText();
@@ -119,7 +122,7 @@ final class EveningShelf {
                 }
             }
         }
-        for (int i = 0; i < posters.size(); i++) want(posters.get(i).image, true);
+        for (int i = 0; i < posters.size(); i++) want(posters.get(i).image, true);   // (a second row may come with the layout)
         for (EveningPicks.Item i : cringe) want(i.image, false);
     }
 
@@ -134,9 +137,17 @@ final class EveningShelf {
         why.setTextSize(17 * k);
         chip.setTextSize(15 * k);
         float pad = 28 * k, top = r.top + 70 * k, bottom = r.bottom - 26 * k, h = bottom - top, gap = 22 * k;
-        float ph = Math.min(h, 400 * k), pw = ph * 2 / 3;   // 2:3 posters, as tall as the card allows
-        for (int i = 0; i < 4; i++) posterRects[i].set(r.left + pad + i * (pw + gap), top, r.left + pad + i * (pw + gap) + pw, top + ph);
-        float sx = posterRects[3].right + 60 * k, allH = 40 * k, rowGap = 10 * k;
+        // Two rows of 4 portrait (2:3) posters when the card is tall enough, else one row
+        int lines = h > 520 * k ? 2 : 1;
+        float ph = Math.min((h - gap * (lines - 1)) / lines, 400 * k), pw = ph * 2 / 3;
+        for (int i = 0; i < POSTERS; i++) {
+            int col = i % COLS, line = i / COLS;
+            float x = r.left + pad + col * (pw + gap), y = top + line * (ph + gap);
+            if (line >= lines) posterRects[i].setEmpty();
+            else posterRects[i].set(x, y, x + pw, y + ph);
+        }
+        visiblePosters = lines * COLS;
+        float sx = posterRects[COLS - 1].right + 60 * k, allH = 40 * k, rowGap = 10 * k;
         float rowH = Math.min(110 * k, (h - allH) / MAX_ROWS - rowGap);
         for (int i = 0; i < MAX_ROWS; i++) rowRects[i].set(sx, top + i * (rowH + rowGap), r.right - pad, top + i * (rowH + rowGap) + rowH);
         rowRects[MAX_ROWS].set(sx, top + MAX_ROWS * (rowH + rowGap), sx + 300 * k, top + MAX_ROWS * (rowH + rowGap) + allH);
@@ -159,7 +170,7 @@ final class EveningShelf {
         tipOnlyW = small.measureText(tipOnly);
         float pill = small.measureText("✓ " + Ui.tr("Vi", "Watched")) + 60 * k;
         float pw = posterRects[0].width() - 24 * k, rw = rowRects[0].width() - 140 * k - pill, lw = listRects[0].width() - 140 * k - pill;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < POSTERS; i++) {
             EveningPicks.Item p = i < posters.size() ? posters.get(i) : null;
             posterTitle[i] = p == null ? "" : TextUtils.ellipsize(p.title, title, Math.max(1, pw), TextUtils.TruncateAt.END).toString();
             posterWhy[i] = p == null ? "" : TextUtils.ellipsize(p.why, why, Math.max(1, pw), TextUtils.TruncateAt.END).toString();
@@ -190,15 +201,16 @@ final class EveningShelf {
             c.drawText(builtLabel, card.left + pad + tonightW + 14 * k, base, small);
         }
         int top = -1;
-        for (int i = 0; i < posters.size(); i++) if (focus[i].value > 0.02f && (top < 0 || focus[i].value > focus[top].value)) top = i;
-        for (int i = 0; i < posters.size(); i++) if (i != top) drawPoster(c, i);
+        int shown = posterCount();
+        for (int i = 0; i < shown; i++) if (focus[i].value > 0.02f && (top < 0 || focus[i].value > focus[top].value)) top = i;
+        for (int i = 0; i < shown; i++) if (i != top) drawPoster(c, i);
         if (top >= 0) drawPoster(c, top);
 
         if (cringe.isEmpty()) return;
         float sx = rowRects[0].left;
         fill.setShader(null);
         fill.setColor(Ui.alpha(ink, 0.14f));
-        c.drawRect(sx - 31 * k, card.top + 70 * k, sx - 30 * k, card.bottom - 26 * k, fill);
+        c.drawRect(sx - 31 * k, card.top + 70 * k, sx - 30 * k, card.bottom - 26 * k, fill);   // the divider
         float cw = vhsW + 16 * k;
         tmp.set(sx, base - 21 * k, sx + cw, base + 5 * k);
         fill.setColor(AMBER);
@@ -207,9 +219,9 @@ final class EveningShelf {
         c.drawText("VHS", sx + 8 * k, base - 2 * k, chip);
         head.setColor(night ? 0xFFFAC775 : 0xFF854F0B);
         c.drawText(cringeLabel, sx + cw + 12 * k, base, head);
-        for (int i = 0; i < rowCount(); i++) drawRow(c, rowRects[i], i, focus[4 + i].value, ink, night, checkFocused && focus[4 + i].target > 0.5f);
+        for (int i = 0; i < rowCount(); i++) drawRow(c, rowRects[i], i, focus[ROW0 + i].value, ink, night, checkFocused && focus[ROW0 + i].target > 0.5f);
         if (hasAll()) {
-            float f = Ui.clamp(focus[4 + MAX_ROWS].value);
+            float f = Ui.clamp(focus[ALL].value);
             RectF r = rowRects[MAX_ROWS];
             small.setColor(f > 0.5f ? 0xFF111114 : dim);
             float lw = allW + 28 * k;

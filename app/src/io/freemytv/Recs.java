@@ -1106,7 +1106,7 @@ final class Recs {
         JSONObject posters = best.optJSONObject("posters");
         String poster = posters == null ? "" : posters.optString("big", posters.optString("medium", ""));
         return new JSONObject().put("id", best.optInt("id")).put("title", cut > 0 ? shown.substring(0, cut) : shown)
-                .put("year", best.optInt("year")).put("poster", poster).put("type", best.optString("type"));
+                .put("year", best.optInt("year")).put("poster", poster).put("type", best.optString("type")).put("full", shown);
     }
 
     // MARK: - Taste, for the evening picks (each source on its own: one that's down returns nothing)

@@ -665,9 +665,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             eveningList = false;
         }
         // fewer picks than before: the focus stays on something that's there
-        if (eveningIndex < 4 && eveningIndex >= evening.posterCount()) eveningIndex = evening.posterCount() > 0 ? evening.posterCount() - 1 : 4;
-        if (eveningIndex >= 4 && eveningIndex < 4 + 3 && eveningIndex >= 4 + evening.rowCount()) eveningIndex = 4 + Math.max(0, evening.rowCount() - 1);
-        if (eveningIndex == 4 + 3 && !evening.hasAll()) eveningIndex = 4 + Math.max(0, evening.rowCount() - 1);
+        int row0 = EveningShelf.ROW0, all = EveningShelf.ALL;
+        if (eveningIndex < row0 && eveningIndex >= evening.posterCount()) eveningIndex = evening.posterCount() > 0 ? evening.posterCount() - 1 : row0;
+        if (eveningIndex >= row0 && eveningIndex < all && eveningIndex >= row0 + evening.rowCount()) eveningIndex = row0 + Math.max(0, evening.rowCount() - 1);
+        if (eveningIndex == all && !evening.hasAll()) eveningIndex = row0 + Math.max(0, evening.rowCount() - 1);
         listIndex = Math.max(0, Math.min(listIndex, evening.listCount() - 1));
         if (eveningList && evening.listCount() == 0) eveningList = false;
         retarget(false);
@@ -1728,8 +1729,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         // Without the drawer's buttons the cards rise into their place. With both the weather and tonight's picks the
         // home screen rises further (the dock near the top), the weather on top and the picks under it.
-        boolean picks = eveningShown(), cardsOn = Prefs.weather() || Prefs.quotes() && HomeData.active().length > 0;
-        boolean both = n == 0 && picks && cardsOn;
+        // (the weather stays in the corner: with the picks, the whole drawer is theirs)
+        boolean picks = eveningShown();
+        boolean both = n == 0 && picks;
         float shiftWas = drawerShift;
         drawerShift = both ? SHIFT + 230 : SHIFT;
         if (drawerShift != shiftWas) motionDirty = true;
@@ -1739,7 +1741,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         weatherCard.set(left, cardsTop, qt ? split - 16 * k : right, cardsTop + CARDS_H * k);
         quotesCard.set(wx ? split + 16 * k : left, cardsTop, right, cardsTop + CARDS_H * k);
         // Tonight's picks take both cards' place, a little taller (posters need the height); their list covers the drawer.
-        float eveningTop = both ? cardsTop + (CARDS_H + 18) * k : cardsTop, eveningBottom = n == 0 ? 1044 * k : cardsTop + 340 * k;
+        float eveningTop = cardsTop, eveningBottom = n == 0 ? 1044 * k : cardsTop + 340 * k;
         tmpEvening.set(left, eveningTop, right, eveningBottom);
         tmpList.set(left, both ? cardsTop : (ROW_TOP - 6) * k, right, eveningBottom);
         evening.layout(tmpEvening, tmpList, k);
@@ -1755,7 +1757,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         } else if (eveningShown()) {
             zone = Z_EVENING;
             eveningList = false;
-            eveningIndex = evening.posterCount() > 0 ? 0 : 4;
+            eveningIndex = evening.posterCount() > 0 ? 0 : EveningShelf.ROW0;
         } else {
             zone = WIDGETS;
             widgetIndex = Prefs.weather() ? 0 : 1;
@@ -1816,10 +1818,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         for (int i = 0; i < drawerItems.size(); i++) if (i != top) drawDrawerTile(c, i);
         if (top >= 0) drawDrawerTile(c, top);
         if (eveningShown()) {
-            if (drawerItems.isEmpty()) {   // the weather (and quotes) above the picks
-                if (Prefs.weather()) drawWeatherCard(c, weatherCard);
-                if (Prefs.quotes() && HomeData.active().length > 0) drawQuotesCard(c, quotesCard);
-            }
             drawerCard(c, evening.card);
             evening.draw(c, drawerInk(0.95f), tone(L_DIM, 0xADFFFFFF), dark() > 0.5f);
             if (eveningList) {
@@ -2349,9 +2347,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         click.move();
     }
 
-    /** Posters 0–3, then the shelf's rows 4–6 and "All" 7; in the open list, its rows. False when nothing moved. */
+    /**
+     * Posters 0–7 in a grid of 4 columns, then the shelf's rows (ROW0…) and "All" (ALL); in the open list, its rows.
+     * → from a poster in the last column goes to the shelf, ← from the shelf back to the posters. False when nothing moved.
+     */
     private boolean moveEvening(int dx, int dy) {
-        boolean onRow = eveningList || eveningIndex >= 4 && eveningIndex < 4 + evening.rowCount();
+        final int row0 = EveningShelf.ROW0, all = EveningShelf.ALL, cols = EveningShelf.COLS;
+        boolean onRow = eveningList || eveningIndex >= row0 && eveningIndex < row0 + evening.rowCount();
         if (onRow && dx > 0 && !evening.checkFocused) {   // → from a cringe row: its "Watched" button
             evening.checkFocused = true;
             drawerDirty = true;
@@ -2368,35 +2370,41 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             listIndex = next;
             return true;
         }
-        if (eveningIndex == 4 + 3 || dy == 0) evening.checkFocused = false;
-        int posters = evening.posterCount(), rows = evening.rowCount(), last = evening.hasAll() ? 4 + 3 : 4 + rows - 1;
-        boolean onPoster = eveningIndex < 4;
-        if (onPoster) {
-            if (dy < 0) {
-                leaveEvening();
+        if (eveningIndex == all || dy == 0) evening.checkFocused = false;
+        int posters = evening.posterCount(), rows = evening.rowCount(), last = evening.hasAll() ? all : row0 + rows - 1;
+        if (eveningIndex < row0) {
+            int col = eveningIndex % cols, line = eveningIndex / cols;
+            if (dy != 0) {
+                int next = eveningIndex + dy * cols;
+                if (dy < 0 && line == 0) {
+                    leaveEvening();
+                    return true;
+                }
+                if (next < 0 || next >= posters) return false;
+                eveningIndex = next;
                 return true;
             }
-            if (dy > 0) return false;
             int next = eveningIndex + dx;
-            if (next >= posters) {
+            if (dx > 0 && (col == cols - 1 || next >= posters)) {
                 if (rows == 0) return false;
-                eveningIndex = 4;
+                eveningIndex = row0 + Math.min(rows - 1, line * 2);   // to the shelf, about level with this row
                 return true;
             }
-            if (next < 0) return false;
+            if (dx < 0 && col == 0) return false;
             eveningIndex = next;
             return true;
         }
-        if (dx < 0) {
+        if (dx < 0) {   // back to the posters, the row nearest in height
             if (posters == 0) return false;
-            eveningIndex = posters - 1;
+            int line = Math.min((posters - 1) / cols, eveningIndex >= row0 + 2 && posters > cols ? 1 : 0);
+            eveningIndex = Math.min(posters - 1, line * cols + cols - 1);
             return true;
         }
         if (dx > 0) return false;
         int next = eveningIndex + dy;
-        if (eveningIndex == 4 + 3 && dy < 0) next = 4 + rows - 1;   // from "All" up to the last row
-        else if (dy > 0 && next > 4 + rows - 1) next = evening.hasAll() ? 4 + 3 : eveningIndex;
-        if (next < 4) {
+        if (eveningIndex == all && dy < 0) next = row0 + rows - 1;   // from "All" up to the last row
+        else if (dy > 0 && next > row0 + rows - 1) next = evening.hasAll() ? all : eveningIndex;
+        if (next < row0) {
             leaveEvening();
             return true;
         }
@@ -2484,7 +2492,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 } else if (eveningShown()) {
                     zone = Z_EVENING;
                     eveningList = false;
-                    eveningIndex = evening.posterCount() > 0 ? 0 : 4;
+                    eveningIndex = evening.posterCount() > 0 ? 0 : EveningShelf.ROW0;
                 } else if (talkBack() && !widgets().isEmpty()) {
                     // Only with TalkBack: the widgets are there to be read, and this is how it gets to them.
                     zone = WIDGETS;
@@ -2541,14 +2549,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         RectF r;
         if (!sheetOpen && zone == WIDGETS) return;   // a widget is only read
         if (!sheetOpen && zone == Z_EVENING) {
-            EveningPicks.Item row = eveningList ? evening.listItem(listIndex) : eveningIndex >= 4 ? evening.at(eveningIndex) : null;
+            EveningPicks.Item row = eveningList ? evening.listItem(listIndex) : eveningIndex >= EveningShelf.ROW0 ? evening.at(eveningIndex) : null;
             if (evening.checkFocused && row != null) {   // "Watched": the next tip takes its place
                 click.open();
                 Evening.get(getContext()).watched(row);
                 showToast(Ui.tr("Visto. Aqui vai outro.", "Watched. Here's another one."));
             } else if (eveningList) {
                 playEvening(evening.listItem(listIndex));
-            } else if (eveningIndex == 4 + 3) {
+            } else if (eveningIndex == EveningShelf.ALL) {
                 click.open();
                 eveningList = true;
                 listIndex = 0;

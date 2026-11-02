@@ -21,7 +21,7 @@ final class EveningPicks {
 
     /** One suggestion; link and image are filled in once it's found on KINO.WATCH or YouTube. */
     static final class Item {
-        String kind = "", title = "", year = "", query = "", why = "", link, image, app;
+        String kind = "", title = "", original = "", year = "", query = "", why = "", link, image, app;
 
         boolean playable() {
             return link != null && !link.isEmpty();
@@ -44,6 +44,7 @@ final class EveningPicks {
                     Item i = new Item();
                     i.kind = str(m.get("kind"));
                     i.title = str(m.get("title"));
+                    i.original = str(m.get("original"));
                     i.year = str(m.get("year"));
                     i.query = str(m.get("query"));
                     i.why = str(m.get("why"));

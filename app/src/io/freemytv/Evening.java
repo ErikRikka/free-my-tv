@@ -32,7 +32,7 @@ import java.util.concurrent.Executors;
 final class Evening {
     interface Listener { void onEvening(); }
 
-    private static final int POSTERS = 4, CRINGE = 7, YOUTUBE_SEARCHES = 20;
+    private static final int POSTERS = 8, CRINGE = 7, YOUTUBE_SEARCHES = 30, LAYOUT = 3;   // 2: 8 posters; 3: matched by original titles
     private static Evening instance;
 
     static synchronized Evening get(Context c) {
@@ -54,7 +54,8 @@ final class Evening {
     private volatile boolean refilling;
     private volatile long refillFailedAt;
     private volatile long builtAt, failedAt;
-    private volatile int failsToday;   // with failedAt, kept on disk: a restart doesn't buy another paid try
+    private volatile int failsToday;
+    private volatile int layout;   // the layout the stored picks were built for: an older one is rebuilt once   // with failedAt, kept on disk: a restart doesn't buy another paid try
     private volatile boolean busy;
     private int youtubeSearches;
 
@@ -76,7 +77,9 @@ final class Evening {
                 year = Integer.parseInt(i.year.replaceAll("\\D.*", ""));
             } catch (NumberFormatException ignored) {
             }
-            String poster = Recs.get(context).tmdbPoster(i.title, i.kind.equals("movie") ? year : 0);
+            int y = i.kind.equals("movie") ? year : 0;
+            String poster = i.original.isEmpty() ? null : Recs.get(context).tmdbPoster(i.original, y);
+            if (poster == null) poster = Recs.get(context).tmdbPoster(i.title, y);
             if (poster != null) {
                 i.image = poster;
                 changed = true;
@@ -115,7 +118,8 @@ final class Evening {
     void refreshIfDue() {
         if (!enabled() || busy) return;
         long now = System.currentTimeMillis();
-        if (!EveningPicks.due(builtAt, now, TimeZone.getDefault())) return;
+        boolean grown = layout < LAYOUT;   // built the older way: once more now
+        if (!grown && !EveningPicks.due(builtAt, now, TimeZone.getDefault())) return;
         if (failedAt > 0 && EveningPicks.due(failedAt, now, TimeZone.getDefault()) && !sameDay(failedAt, now)) failsToday = 0;
         if (!EveningPicks.mayRetry(failsToday, failedAt, now)) return;
         busy = true;
@@ -161,7 +165,7 @@ final class Evening {
                 + "check what's new and what fits. Mix films, series, anime, TV shows and YouTube videos. Reply with JSON "
                 + "only: {\"picks\":[{\"kind\":\"movie|serial|anime|show|video\",\"title\":\"the title as known in Russia (Russian "
                 + "if it has one)\",\"original\":\"original title\",\"year\":2024,\"query\":\"a search that finds it on YouTube\","
-                + "\"why\":\"one short line in Russian: why them, tonight\"}]}. 8 picks, best first.",
+                + "\"why\":\"one short line in Russian: why them, tonight\"}]}. 12 picks, best first.",
                 "Their taste:\n" + taste + "\n\nAlready suggested (never again): " + keys(past.keySet()) + "\n\nAlready watched: "
                         + String.join("; ", watched));
         List<EveningPicks.Item> found = EveningPicks.take(resolve(EveningPicks.fresh(EveningPicks.parse(regular), past, seen, t0)), POSTERS);
@@ -185,6 +189,7 @@ final class Evening {
             posters = found;
             cringe = tips;
             builtAt = now;
+            layout = LAYOUT;
         }
         save();
         AppLog.w("evening: " + found.size() + " posters, " + tips.size() + " cringe, " + youtubeSearches + " YouTube searches, "
@@ -357,8 +362,15 @@ final class Evening {
             if (!video) {
                 try {
                     String kind = i.kind.equals("movie") ? "movie" : "serial";
-                    JSONObject k = recs.findKinopub(i.title, year, kind);
-                    if (k != null && year > 0 && Math.abs(k.optInt("year") - year) > 1) k = null;
+                    // the original title first (a Russian title can match another film of the same year), then the Russian one
+                    JSONObject k = null;
+                    for (String t : new String[] {i.original, i.title}) {
+                        if (k != null || t == null || t.trim().isEmpty()) continue;
+                        k = recs.findKinopub(t, year, kind);
+                        if (k != null && year > 0 && Math.abs(k.optInt("year") - year) > 1) k = null;
+                        if (k != null && !t.equals(i.title) && !EveningPicks.key(k.optString("title")).equals(EveningPicks.key(i.title))
+                                && !EveningPicks.key(k.optString("full")).contains(EveningPicks.key(t))) k = null;
+                    }
                     if (k != null) {
                         i.link = "https://kino.watch/item/view/" + k.optInt("id");
                         i.image = k.optString("poster", "");
@@ -379,7 +391,9 @@ final class Evening {
                 if (video) i.title = v.optString("title", i.title);
                 // a film or show found only on YouTube still gets its portrait poster (the still would be cropped)
                 if (!video) {
-                    String poster = recs.tmdbPoster(i.title, i.kind.equals("movie") ? year : 0);   // a show's year may be its latest season's
+                    int y = i.kind.equals("movie") ? year : 0;   // a show's year may be its latest season's
+                    String poster = i.original.isEmpty() ? null : recs.tmdbPoster(i.original, y);
+                    if (poster == null) poster = recs.tmdbPoster(i.title, y);
                     if (poster != null) i.image = poster;
                 }
             }
@@ -455,7 +469,7 @@ final class Evening {
                 JSONObject h = new JSONObject();
                 for (Map.Entry<String, Long> e : history.entrySet()) h.put(e.getKey(), e.getValue());
                 text = new JSONObject().put("builtAt", builtAt).put("posters", toJson(posters)).put("cringe", toJson(cringe))
-                        .put("history", h).put("failedAt", failedAt).put("failsToday", failsToday)
+                        .put("history", h).put("failedAt", failedAt).put("failsToday", failsToday).put("layout", layout)
                         .put("reserve", toJson(reserve)).put("seenCringe", new JSONArray(seenCringe)).toString();
             } catch (Exception e) {
                 AppLog.w("evening: save: " + e);
@@ -477,6 +491,7 @@ final class Evening {
             JSONObject o = new JSONObject(new String(java.nio.file.Files.readAllBytes(store.toPath()), StandardCharsets.UTF_8));
             builtAt = o.optLong("builtAt");
             failedAt = o.optLong("failedAt");
+            layout = o.optInt("layout");
             failsToday = sameDay(failedAt, System.currentTimeMillis()) ? o.optInt("failsToday") : 0;
             posters = fromJson(o.optJSONArray("posters"));
             cringe = fromJson(o.optJSONArray("cringe"));
@@ -496,7 +511,7 @@ final class Evening {
     private static JSONArray toJson(List<EveningPicks.Item> l) throws org.json.JSONException {
         JSONArray a = new JSONArray();
         for (EveningPicks.Item i : l) {
-            a.put(new JSONObject().put("kind", i.kind).put("title", i.title).put("year", i.year).put("query", i.query)
+            a.put(new JSONObject().put("kind", i.kind).put("title", i.title).put("original", i.original).put("year", i.year).put("query", i.query)
                     .put("why", i.why).put("link", i.link == null ? "" : i.link).put("image", i.image == null ? "" : i.image)
                     .put("app", i.app == null ? "" : i.app));
         }
@@ -511,6 +526,7 @@ final class Evening {
             EveningPicks.Item i = new EveningPicks.Item();
             i.kind = o.optString("kind");
             i.title = o.optString("title");
+            i.original = o.optString("original");
             i.year = o.optString("year");
             i.query = o.optString("query");
             i.why = o.optString("why");

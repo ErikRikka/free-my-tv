@@ -39,6 +39,7 @@ final class EveningTests {
             EveningPicks.Item i = l.get(0);
             check("X".equals(i.title) && "2019".equals(i.year) && "slow horror".equals(i.why), "fields " + i.title + "|" + i.year + "|" + i.why);
             check("movie".equals(i.kind) && "X 2019".equals(i.query), "kind/query " + i.kind + "|" + i.query);
+            check(EveningPicks.parse("{\"picks\":[{\"title\":\"Течение\",\"original\":\"Flow\"}]}").get(0).original.equals("Flow"), "original title");
             check(EveningPicks.parse("no json").isEmpty(), "no json");
             check(EveningPicks.parse(null).isEmpty(), "null");
         });
