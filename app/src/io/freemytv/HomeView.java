@@ -143,7 +143,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private int tab, topIndex, cardIndex;
     private int widgetIndex;    // with TalkBack on, the drawer's weather (0) or quotes (1) card can take the focus
     private List<Recs.Pick> cards = new ArrayList<>();
-    private static final int TOP_COUNT = 5;   // 3 tabs (unused in the tvOS 17 layout) + 2 corner buttons
+    private static final int TOP_COUNT = 7;   // 3 tabs (unused in the tvOS 17 layout) + 4 corner buttons
     // tvOS 17 home: the pick's title, meta and "Watch" at the top left over the photo; a glass capsule at the top right
     // (time, weather, buttons) with the next hours below it.
     private static final float H_TITLE_BASE = 196, H_META_BASE = 250, H_PILL_TOP = 284, H_PILL_H = 62, H_DOTS_Y = 386;
@@ -280,6 +280,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private int eveningIndex, listIndex;
     private boolean eveningList;   // the whole cringe list over the drawer
     private final RectF tmpEvening = new RectF(), tmpList = new RectF();
+    private float drawerShift = SHIFT;   // how far the home screen rises for the drawer: more with both weather and picks
     private final Spring drawer = new Spring(0.46f, 0.92f, 0);
     private boolean drawerOpen;
     private int drawerIndex;
@@ -426,7 +427,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             checkNight(true);
             updatePicks();      // three new ones every hour
             String sleep = sleepLabel(SleepTimer.left(getContext()));   // "Sleep in N min" counts down, and ends
-            if (!lightButtons.isEmpty() && !sleep.equals(lightButtons.get(0).label)) {
+            if (sleepButton() != null && !sleep.equals(sleepButton().label)) {
                 makeLightButtons();
                 invalidate();
             }
@@ -618,11 +619,18 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         motionDirty = true;
     }
 
-    /** The three corner buttons, with their names in the current language. */
+    /** The corner buttons, with their names in the current language: all apps, sleep timer, home and TV settings. */
     private void makeLightButtons() {
         lightButtons.clear();
+        lightButtons.add(HomeApps.action(HomeApps.ALL_APPS, "all", Ui.tr("Todos os Apps", "All Apps"), "apps"));
         lightButtons.add(HomeApps.action(HomeApps.SLEEP, "sleep", sleepLabel(SleepTimer.left(getContext())), "timer"));
         lightButtons.add(HomeApps.action(HomeApps.SETTINGS, "settings", Ui.tr("Configurações", "Settings"), "settings"));
+        lightButtons.add(HomeApps.action(HomeApps.ANDROID_SETTINGS, "tv-settings", Ui.tr("Ajustes da TV", "TV Settings"), "tv_settings"));
+    }
+
+    private HomeApps.Item sleepButton() {
+        for (HomeApps.Item it : lightButtons) if (it.kind == HomeApps.SLEEP) return it;
+        return null;
     }
 
     private static String sleepLabel(int minutes) {
@@ -719,7 +727,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         // cheaper for the GPU to composite on every frame of the drawer animation.
         measure(platter, width, Math.round(320 * kk));
         measure(tiles, width, Math.round(270 * kk));
-        measure(drawerLayer, width, Math.round(600 * kk));
+        measure(drawerLayer, width, Math.round(830 * kk));   // from 250: room for the weather above the picks
         measure(sheetLayer, width, height);
         measure(toastLayer, Math.round(1000 * kk), Math.round(220 * kk));
         setMeasuredDimension(width, height);
@@ -737,7 +745,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         place(status, width - status.getMeasuredWidth(), 0);
         place(platter, 0, Math.round(750 * kk));
         place(tiles, 0, Math.round(790 * kk));
-        place(drawerLayer, 0, Math.round(470 * kk));
+        place(drawerLayer, 0, Math.round(250 * kk));
         sheetLayer.layout(0, 0, width, height);
         sheetLayer.setPivotX(width / 2f);
         sheetLayer.setPivotY(height / 2f);
@@ -932,7 +940,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void updateMotion() {
         float d = drawer.value, dc = Ui.clamp(d), s = Ui.clamp(sheet.value);
         float home = 1 - s, top = home * (1 - smoothstep(0, 0.32f, dc));
-        float shift = SHIFT * k;
+        float shift = drawerShift * k;
         float lift = -d * shift;
         show(heroLayer, top, lift);
         show(status, top, lift);
@@ -1664,10 +1672,23 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     // MARK: - Bottom drawer
 
+    /** The drawer has no buttons any more (All Apps and TV Settings are in the corner): only tonight's picks or the weather. */
     private static List<HomeApps.Item> drawerList(Context c) {
-        List<HomeApps.Item> list = HomeApps.allInputs(c);
-        list.addAll(HomeApps.drawerShortcuts());
-        return list;
+        return new ArrayList<>();
+    }
+
+    /** Something to show under the dock: tonight's picks, or the weather and quotes cards. */
+    private boolean drawerHasContent() {
+        return !drawerItems.isEmpty() || eveningShown() || Prefs.weather() || Prefs.quotes() && HomeData.active().length > 0;
+    }
+
+    /** Up out of the picks: the drawer's buttons if there are any, else the drawer closes. */
+    private void leaveEvening() {
+        if (drawerItems.isEmpty()) {
+            closeDrawer();
+        } else {
+            zone = Z_DRAWER;
+        }
     }
 
     private void setDrawerItems(List<HomeApps.Item> list) {
@@ -1705,24 +1726,41 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             drawerRects[i].set(x, top, x + tw, top + ROW_H * k);
             x += tw + gap;
         }
-        float cardsTop = CARDS_TOP * k, split = left + (right - left) * 0.585f;
+        // Without the drawer's buttons the cards rise into their place. With both the weather and tonight's picks the
+        // home screen rises further (the dock near the top), the weather on top and the picks under it.
+        boolean picks = eveningShown(), cardsOn = Prefs.weather() || Prefs.quotes() && HomeData.active().length > 0;
+        boolean both = n == 0 && picks && cardsOn;
+        float shiftWas = drawerShift;
+        drawerShift = both ? SHIFT + 230 : SHIFT;
+        if (drawerShift != shiftWas) motionDirty = true;
+        float cardsTop = (both ? ROW_TOP - 236 : n == 0 ? ROW_TOP - 10 : CARDS_TOP) * k, split = left + (right - left) * 0.585f;
         boolean wx = Prefs.weather(), qt = Prefs.quotes() && HomeData.active().length > 0;
         // A card that is off gives its room to the other one.
         weatherCard.set(left, cardsTop, qt ? split - 16 * k : right, cardsTop + CARDS_H * k);
         quotesCard.set(wx ? split + 16 * k : left, cardsTop, right, cardsTop + CARDS_H * k);
         // Tonight's picks take both cards' place, a little taller (posters need the height); their list covers the drawer.
-        tmpEvening.set(left, cardsTop, right, cardsTop + 340 * k);
-        tmpList.set(left, (ROW_TOP - 6) * k, right, cardsTop + 340 * k);
+        float eveningTop = both ? cardsTop + (CARDS_H + 18) * k : cardsTop, eveningBottom = n == 0 ? 1044 * k : cardsTop + 340 * k;
+        tmpEvening.set(left, eveningTop, right, eveningBottom);
+        tmpList.set(left, both ? cardsTop : (ROW_TOP - 6) * k, right, eveningBottom);
         evening.layout(tmpEvening, tmpList, k);
         drawerDirty = true;
     }
 
     private void openDrawer() {
-        if (drawerItems.isEmpty()) return;
+        if (!drawerHasContent()) return;
         drawerOpen = true;
         drawer.target = 1;
-        zone = Z_DRAWER;
-        drawerIndex = shelf.isEmpty() ? 0 : nearest(drawerRects, tileRects[shelfIndex].centerX());
+        if (!drawerItems.isEmpty()) {
+            zone = Z_DRAWER;
+        } else if (eveningShown()) {
+            zone = Z_EVENING;
+            eveningList = false;
+            eveningIndex = evening.posterCount() > 0 ? 0 : 4;
+        } else {
+            zone = WIDGETS;
+            widgetIndex = Prefs.weather() ? 0 : 1;
+        }
+        drawerIndex = shelf.isEmpty() || drawerItems.isEmpty() ? 0 : nearest(drawerRects, tileRects[shelfIndex].centerX());
         for (int i = 0; i < drawerFocus.length; i++) drawerFocus[i].snap(i == drawerIndex ? 1 : 0);
         drawerDirty = true;
     }
@@ -1760,7 +1798,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void drawDrawer(Canvas c) {
-        if (drawerItems.isEmpty()) return;
+        if (!drawerHasContent()) return;
         rowTitle.setColor(tone(L_DIM, 0xB3FFFFFF));
         cardTitle.setColor(tone(L_DIM, 0xB3FFFFFF));
         cardText.setColor(drawerInk(0.95f));
@@ -1778,6 +1816,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         for (int i = 0; i < drawerItems.size(); i++) if (i != top) drawDrawerTile(c, i);
         if (top >= 0) drawDrawerTile(c, top);
         if (eveningShown()) {
+            if (drawerItems.isEmpty()) {   // the weather (and quotes) above the picks
+                if (Prefs.weather()) drawWeatherCard(c, weatherCard);
+                if (Prefs.quotes() && HomeData.active().length > 0) drawQuotesCard(c, quotesCard);
+            }
             drawerCard(c, evening.card);
             evening.draw(c, drawerInk(0.95f), tone(L_DIM, 0xADFFFFFF), dark() > 0.5f);
             if (eveningList) {
@@ -2331,7 +2373,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean onPoster = eveningIndex < 4;
         if (onPoster) {
             if (dy < 0) {
-                zone = Z_DRAWER;
+                leaveEvening();
                 return true;
             }
             if (dy > 0) return false;
@@ -2355,7 +2397,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (eveningIndex == 4 + 3 && dy < 0) next = 4 + rows - 1;   // from "All" up to the last row
         else if (dy > 0 && next > 4 + rows - 1) next = evening.hasAll() ? 4 + 3 : eveningIndex;
         if (next < 4) {
-            zone = Z_DRAWER;
+            leaveEvening();
             return true;
         }
         if (next > last || next == eveningIndex) return false;
@@ -2385,7 +2427,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                         return;
                     }
                 } else {
-                    if (drawerItems.isEmpty()) return;
+                    if (!drawerHasContent()) return;
                     openDrawer();
                 }
                 break;
@@ -2423,7 +2465,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 List<Integer> on = widgets();
                 int at = on.indexOf(widgetIndex);
                 if (dy < 0 || at < 0) {
-                    zone = Z_DRAWER;
+                    if (drawerItems.isEmpty()) closeDrawer();
+                    else zone = Z_DRAWER;
                 } else if (dx != 0 && at + dx >= 0 && at + dx < on.size()) {
                     widgetIndex = on.get(at + dx);
                 } else {

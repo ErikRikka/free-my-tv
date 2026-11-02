@@ -62,6 +62,29 @@ final class Evening {
         context = c;
         store = new File(c.getFilesDir(), "evening.json");
         load();
+        work.execute(this::portraitPosters);
+    }
+
+    /** Films and shows kept from before, with a still for a cover: their portrait poster from TMDB instead. */
+    private void portraitPosters() {
+        List<EveningPicks.Item> list = new ArrayList<>(posters);
+        boolean changed = false;
+        for (EveningPicks.Item i : list) {
+            if ("video".equals(i.kind) || !"youtube".equals(i.app) || i.image != null && i.image.contains("image.tmdb.org")) continue;
+            int year = 0;
+            try {
+                year = Integer.parseInt(i.year.replaceAll("\\D.*", ""));
+            } catch (NumberFormatException ignored) {
+            }
+            String poster = Recs.get(context).tmdbPoster(i.title, i.kind.equals("movie") ? year : 0);
+            if (poster != null) {
+                i.image = poster;
+                changed = true;
+            }
+        }
+        if (!changed) return;
+        save();
+        notifyMain();
     }
 
     boolean enabled() {
@@ -354,6 +377,11 @@ final class Evening {
                 i.image = v.optString("image");
                 i.app = "youtube";
                 if (video) i.title = v.optString("title", i.title);
+                // a film or show found only on YouTube still gets its portrait poster (the still would be cropped)
+                if (!video) {
+                    String poster = recs.tmdbPoster(i.title, i.kind.equals("movie") ? year : 0);   // a show's year may be its latest season's
+                    if (poster != null) i.image = poster;
+                }
             }
         }
         return in;

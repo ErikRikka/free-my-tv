@@ -133,11 +133,13 @@ final class EveningShelf {
         title.setTextSize(21 * k);
         why.setTextSize(17 * k);
         chip.setTextSize(15 * k);
-        float pad = 28 * k, top = r.top + 70 * k, bottom = r.bottom - 26 * k, h = bottom - top, w = h * 2 / 3, gap = 22 * k;
-        for (int i = 0; i < 4; i++) posterRects[i].set(r.left + pad + i * (w + gap), top, r.left + pad + i * (w + gap) + w, bottom);
-        float sx = posterRects[3].right + 60 * k, rowH = 66 * k, rowGap = 8 * k;
+        float pad = 28 * k, top = r.top + 70 * k, bottom = r.bottom - 26 * k, h = bottom - top, gap = 22 * k;
+        float ph = Math.min(h, 400 * k), pw = ph * 2 / 3;   // 2:3 posters, as tall as the card allows
+        for (int i = 0; i < 4; i++) posterRects[i].set(r.left + pad + i * (pw + gap), top, r.left + pad + i * (pw + gap) + pw, top + ph);
+        float sx = posterRects[3].right + 60 * k, allH = 40 * k, rowGap = 10 * k;
+        float rowH = Math.min(110 * k, (h - allH) / MAX_ROWS - rowGap);
         for (int i = 0; i < MAX_ROWS; i++) rowRects[i].set(sx, top + i * (rowH + rowGap), r.right - pad, top + i * (rowH + rowGap) + rowH);
-        rowRects[MAX_ROWS].set(sx, top + MAX_ROWS * (rowH + rowGap), sx + 300 * k, bottom);
+        rowRects[MAX_ROWS].set(sx, top + MAX_ROWS * (rowH + rowGap), sx + 300 * k, top + MAX_ROWS * (rowH + rowGap) + allH);
         float lt = listArea.top + 78 * k, lh = (listArea.bottom - 24 * k - lt) / 7;
         for (int i = 0; i < 7; i++) listRects[i].set(listArea.left + pad, lt + i * lh, listArea.right - pad, lt + i * lh + lh - 6 * k);
         prepareText();
@@ -238,7 +240,7 @@ final class EveningShelf {
     private void drawPoster(Canvas c, int i) {
         float f = Ui.clamp(focus[i].value), s = 1 + 0.08f * f;
         RectF r = posterRects[i];
-        tmp.set(r.centerX() - r.width() * s / 2, r.bottom - r.height() * s, r.centerX() + r.width() * s / 2, r.bottom);
+        tmp.set(r.centerX() - r.width() * s / 2, r.centerY() - r.height() * s / 2, r.centerX() + r.width() * s / 2, r.centerY() + r.height() * s / 2);
         Bitmap b = images.get(posters.get(i).image);
         if (b != null) {
             c.drawBitmap(b, null, tmp, photo);
@@ -310,13 +312,14 @@ final class EveningShelf {
             loading.add(url);
         }
         final float scale = k;
+        final int pw = Math.max(1, Math.round(posterRects[0].width() * 1.08f)), ph = Math.max(1, Math.round(posterRects[0].height() * 1.08f));
+        final int th = Math.max(1, Math.round(rowRects[0].height() - 10 * k)), tw = th * 16 / 9;
         io.execute(() -> {
             Bitmap shaped = null;
             try {
-                Bitmap src = fetch(url, poster ? 700 : 400);
+                Bitmap src = fetch(url, poster ? 900 : 500);
                 if (src != null) {
-                    shaped = poster ? poster(src, Math.round(163 * scale), Math.round(244 * scale), 14 * scale)
-                            : cover(src, Math.round(112 * scale), Math.round(63 * scale), 8 * scale);
+                    shaped = poster ? poster(src, pw, ph, 14 * scale) : cover(src, tw, th, 8 * scale);
                     src.recycle();
                 }
             } catch (Exception | OutOfMemoryError e) {
@@ -364,19 +367,7 @@ final class EveningShelf {
         Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(out);
         Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-        Bitmap face;
-        if (src.getWidth() < src.getHeight()) {
-            face = coverPlain(src, w, h);
-        } else {
-            face = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            Canvas fc = new Canvas(face);
-            Bitmap blur = coverPlain(src, Math.max(1, w / 16), Math.max(1, h / 16));
-            fc.drawBitmap(blur, null, new RectF(0, 0, w, h), p);
-            blur.recycle();
-            fc.drawColor(0x66000000);
-            float fh = w * src.getHeight() / (float) src.getWidth(), y = (h - fh) * 0.4f;
-            fc.drawBitmap(src, null, new RectF(0, y, w, y + fh), p);
-        }
+        Bitmap face = coverPlain(src, w, h);   // always a portrait cover: a wide still is cropped to its middle
         Canvas fc = new Canvas(face);
         Paint shade = new Paint();
         shade.setShader(new LinearGradient(0, h * 0.5f, 0, h, 0x00000000, 0xD9000000, Shader.TileMode.CLAMP));

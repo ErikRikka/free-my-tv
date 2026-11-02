@@ -1187,6 +1187,27 @@ final class Recs {
         return out;
     }
 
+    /** A title's portrait poster from TMDB (w780), matching the year ±1 when one is given; null when there's none. */
+    String tmdbPoster(String title, int year) {
+        if (!hasKey(context) || title == null || title.trim().isEmpty()) return null;
+        try {
+            JSONArray results = get("/search/multi?language=ru-RU&include_adult=false&query=" + URLEncoder.encode(title, "UTF-8"))
+                    .optJSONArray("results");
+            for (int i = 0; results != null && i < results.length(); i++) {
+                JSONObject r = results.getJSONObject(i);
+                String poster = r.optString("poster_path", "");
+                if (poster.isEmpty() || poster.equals("null")) continue;
+                String date = r.optString("release_date", r.optString("first_air_date", ""));
+                int y = date.length() >= 4 ? Integer.parseInt(date.substring(0, 4)) : 0;
+                if (year > 0 && y > 0 && Math.abs(y - year) > 1) continue;
+                return "https://image.tmdb.org/t/p/w780" + poster;
+            }
+        } catch (Exception e) {
+            AppLog.w("tmdb poster: " + e.getMessage());
+        }
+        return null;
+    }
+
     /** The first YouTube video for a search that runs at least a minute: {id, title, channel, image, seconds}, or null. */
     JSONObject youtubeVideo(String query) {
         if (!youtubeConfigured() || query == null || query.trim().isEmpty()) return null;
