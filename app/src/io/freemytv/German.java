@@ -194,6 +194,12 @@ final class German {
             case "Tonight's picks": return "Tipps für heute Abend";
             case "Watched": return "Gesehen";
             case "Watched. Here's another one.": return "Gesehen. Hier ist der nächste.";
+            case "◀ ▶ stories": return "◀ ▶ Meldungen";
+            case "▲ like  ▼ dislike": return "▲ mag ich  ▼ mag ich nicht";
+            case "⏯ listen": return "⏯ anhören";
+            case "⏯ stop": return "⏯ stopp";
+            case "Like taken back": return "Like zurückgenommen";
+            case "Dislike taken back": return "Dislike zurückgenommen";
             case "Watch": return "Ansehen";
             case "Tomorrow": return "Morgen";
             case "Popular": return "Beliebt";

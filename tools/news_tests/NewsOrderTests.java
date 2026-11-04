@@ -22,6 +22,18 @@ final class NewsOrderTests {
         return s;
     }
 
+    static NewsOrder.Story at(String id, String topic, long at) {
+        NewsOrder.Story s = story(id, topic, 50);
+        s.at = at;
+        return s;
+    }
+
+    static NewsOrder.Story event(String id, String event, int score) {
+        NewsOrder.Story s = story(id, "T", score);
+        s.event = event;
+        return s;
+    }
+
     static NewsFeeds.Item item(String id, long at) {
         NewsFeeds.Item i = new NewsFeeds.Item();
         i.id = id;
@@ -31,19 +43,31 @@ final class NewsOrderTests {
 
     static void all() {
         run("orderNoLongRuns", () -> {
-            List<NewsOrder.Story> in = Arrays.asList(story("a", "AI", 90), story("b", "AI", 80), story("c", "AI", 70),
-                    story("d", "AI", 60), story("e", "Music", 50), story("f", "Music", 40));
+            List<NewsOrder.Story> in = Arrays.asList(at("a", "AI", NOW), at("b", "AI", NOW - 1), at("c", "AI", NOW - 2),
+                    at("d", "AI", NOW - 3), at("e", "Music", NOW - 4), at("f", "Music", NOW - 5));
             List<NewsOrder.Story> out = NewsOrder.order(in);
             check(out.size() == 6, "nothing lost");
-            check(out.get(0).id.equals("a"), "best first, got " + out.get(0).id);
+            check(out.get(0).id.equals("a"), "freshest first, got " + out.get(0).id);
             for (int i = 2; i < out.size(); i++) {
                 boolean three = out.get(i).topic.equals("AI") && out.get(i - 1).topic.equals("AI") && out.get(i - 2).topic.equals("AI");
                 check(!three, "three AI in a row at " + i);
             }
         });
-        run("orderAllSameTopic", () -> {
-            List<NewsOrder.Story> out = NewsOrder.order(Arrays.asList(story("x", "AI", 10), story("y", "AI", 30), story("z", "AI", 20)));
-            check(out.size() == 3 && out.get(0).id.equals("y") && out.get(1).id.equals("z") && out.get(2).id.equals("x"), "by score");
+        run("orderFreshestFirst", () -> {
+            List<NewsOrder.Story> out = NewsOrder.order(Arrays.asList(at("old", "AI", NOW - 5 * 3600_000L),
+                    at("new", "Music", NOW), at("mid", "Games", NOW - 3600_000L)));
+            check(out.get(0).id.equals("new") && out.get(1).id.equals("mid") && out.get(2).id.equals("old"), "by time, got "
+                    + out.get(0).id + out.get(1).id + out.get(2).id);
+        });
+        run("dropRepeats", () -> {
+            List<NewsOrder.Story> fresh = Arrays.asList(event("a", "anthropic-bans-russian-accounts", 60),
+                    event("b", "Anthropic bans Russian accounts", 80), event("c", "dnipro-station-strike", 70),
+                    event("d", "", 50), event("e", null, 40));
+            List<NewsOrder.Story> out = NewsOrder.dropRepeats(fresh, new HashSet<>(Arrays.asList("dnipro station strike")));
+            List<String> ids = new ArrayList<>();
+            for (NewsOrder.Story s : out) ids.add(s.id);
+            check(ids.equals(Arrays.asList("b", "d", "e")), "one per event, known ones gone, no key kept: " + ids);
+            check(NewsOrder.eventKey("Anthropic bans-Russian  accounts!").equals("anthropic bans russian accounts"), "key normalized");
         });
         run("capDailyRespectsToday", () -> {
             List<NewsOrder.Story> c = new ArrayList<>();

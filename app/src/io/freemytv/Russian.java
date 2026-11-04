@@ -97,6 +97,12 @@ final class Russian {
             case "Tonight's picks": return "Подборка на вечер";
             case "Watched": return "Смотрел";
             case "Watched. Here's another one.": return "Отмечено. Вот следующий.";
+            case "◀ ▶ stories": return "◀ ▶ новости";
+            case "▲ like  ▼ dislike": return "▲ нравится  ▼ не нравится";
+            case "⏯ listen": return "⏯ слушать";
+            case "⏯ stop": return "⏯ стоп";
+            case "Like taken back": return "Лайк снят";
+            case "Dislike taken back": return "Дизлайк снят";
             case "Watch": return "Смотреть";
             case "Tomorrow": return "Завтра";
             case "Popular": return "Популярное";

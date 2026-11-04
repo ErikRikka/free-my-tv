@@ -138,6 +138,12 @@ final class Spanish {
             case "Tonight's picks": return "Sugerencias para esta noche";
             case "Watched": return "Visto";
             case "Watched. Here's another one.": return "Visto. Aquí va otro.";
+            case "◀ ▶ stories": return "◀ ▶ noticias";
+            case "▲ like  ▼ dislike": return "▲ me gusta  ▼ no me gusta";
+            case "⏯ listen": return "⏯ escuchar";
+            case "⏯ stop": return "⏯ parar";
+            case "Like taken back": return "Me gusta retirado";
+            case "Dislike taken back": return "No me gusta retirado";
             case "Watch": return "Ver";
             case "Tomorrow": return "Mañana";
             case "Popular": return "Popular";

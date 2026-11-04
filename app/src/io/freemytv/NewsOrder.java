@@ -17,9 +17,10 @@ final class NewsOrder {
 
     static final class Story {
         String id, title, summary, topic, flag, image, link, source, details;
+        String event;   // a short key for the event itself: two outlets' takes on it share it
         int score;
         long at;
-        boolean read, liked;
+        boolean read, liked, disliked;
         List<String> itemIds = new ArrayList<>();
         List<String> texts = new ArrayList<>();   // the sources' own words, for the long retelling on OK
         boolean more = true;   // OK has more to tell than the screen (false: no "details" on this one)
@@ -29,9 +30,10 @@ final class NewsOrder {
     }
 
     /** Best first, but no topic more than twice in a row while another topic is still left. */
+    /** Freshest first (the better one first at the same moment), never more than 2 of one topic in a row. */
     static List<Story> order(List<Story> unread) {
         List<Story> left = new ArrayList<>(unread);
-        Collections.sort(left, (a, b) -> Integer.compare(b.score, a.score));
+        Collections.sort(left, (a, b) -> a.at != b.at ? Long.compare(b.at, a.at) : Integer.compare(b.score, a.score));
         List<Story> out = new ArrayList<>();
         while (!left.isEmpty()) {
             int pick = 0;
@@ -49,6 +51,31 @@ final class NewsOrder {
                 }
             }
             out.add(left.remove(pick));
+        }
+        return out;
+    }
+
+    /** An event key as compared: lower case, words only, single spaces. */
+    static String eventKey(String event) {
+        return event == null ? "" : event.toLowerCase(java.util.Locale.ROOT).replace('ё', 'е').replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+    }
+
+    /**
+     * One story per event: those whose event is already in the feed go, and of several about one event only the
+     * highest-scored stays (in their original order). A story without a key is kept.
+     */
+    static List<Story> dropRepeats(List<Story> fresh, Set<String> known) {
+        Map<String, Story> best = new HashMap<>();
+        for (Story s : fresh) {
+            String k = eventKey(s.event);
+            if (k.isEmpty() || known.contains(k)) continue;
+            Story b = best.get(k);
+            if (b == null || s.score > b.score) best.put(k, s);
+        }
+        List<Story> out = new ArrayList<>();
+        for (Story s : fresh) {
+            String k = eventKey(s.event);
+            if (k.isEmpty() || best.get(k) == s) out.add(s);
         }
         return out;
     }

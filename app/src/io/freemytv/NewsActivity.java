@@ -172,15 +172,16 @@ public class NewsActivity extends Activity {
     /** The story at index on screen, slid in from below (dir 1), above (-1) or just there (0). */
     private void show(int dir) {
         ui.removeCallbacks(markRead);
+        shownAt = android.os.SystemClock.uptimeMillis();
         View old = page;
         page = index < stories.size() ? storyPage(stories.get(index)) : endPage();
         root.addView(page, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (old != null) {
-            float d = h * 0.05f * dir;
+            float d = w * 0.05f * dir;   // sideways: → is the next story, ← the one before
             page.setAlpha(0f);
-            page.setTranslationY(d);
-            page.animate().alpha(1f).translationY(0).setDuration(260).setInterpolator(new DecelerateInterpolator()).start();
-            old.animate().alpha(0f).translationY(-d).setDuration(220).withEndAction(() -> root.removeView(old)).start();
+            page.setTranslationX(d);
+            page.animate().alpha(1f).translationX(0).setDuration(260).setInterpolator(new DecelerateInterpolator()).start();
+            old.animate().alpha(0f).translationX(-d).setDuration(220).withEndAction(() -> root.removeView(old)).start();
         }
         boolean story = index < stories.size();
         bars.setVisibility(story ? View.VISIBLE : View.GONE);
@@ -197,8 +198,15 @@ public class NewsActivity extends Activity {
 
     /** The keys that do something on this story (no "details" where there's nothing more to tell). */
     private String hintsFor(NewsOrder.Story s) {
-        return Ui.tr("▲▼ próximas notícias", "▲▼ next stories") + (s.more ? "\n" + Ui.tr("OK — detalhes", "OK — details") : "")
-                + "\n" + Ui.tr("▶ mais assim", "▶ more like this") + "\n" + (reading ? Ui.tr("◀ parar", "◀ stop") : Ui.tr("◀ ouvir", "◀ listen"));
+        return Ui.tr("◀ ▶ notícias", "◀ ▶ stories") + (s.more ? "\n" + Ui.tr("OK — detalhes", "OK — details") : "")
+                + "\n" + Ui.tr("▲ gosto  ▼ não gosto", "▲ like  ▼ dislike") + "\n" + (reading ? Ui.tr("⏯ parar", "⏯ stop") : Ui.tr("⏯ ouvir", "⏯ listen"));
+    }
+
+    private long shownAt;
+
+    /** Paging past a story that was on screen a moment counts as read too (not only after 2 s). */
+    private void leaving() {
+        if (index < stories.size() && android.os.SystemClock.uptimeMillis() - shownAt >= 600) news.markRead(stories.get(index).id);
     }
 
     private final Runnable markRead = () -> {
@@ -341,34 +349,41 @@ public class NewsActivity extends Activity {
         }
         if (!down) return super.dispatchKeyEvent(e);
         switch (k) {
-            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:   // the counter and bars are on top: the stories go sideways
                 stopReading();
                 if (index < stories.size()) {
+                    leaving();
                     index++;
                     show(1);
                 }
                 return true;
-            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
                 stopReading();
                 if (index > 0) {
+                    leaving();
                     index--;
                     show(-1);
                 }
                 return true;
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_DPAD_UP:
                 if (index < stories.size() && e.getRepeatCount() == 0) like(stories.get(index));
+                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (index < stories.size() && e.getRepeatCount() == 0) dislike(stories.get(index));
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (e.getRepeatCount() == 0 && index < stories.size()) {
+                    if (reading) stopReading();
+                    else startReading();
+                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
                 if (index < stories.size() && e.getRepeatCount() == 0 && !waitingDetails && stories.get(index).more) {
                     stopReading();
                     openDetails(stories.get(index));
-                }
-                return true;
-            case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (e.getRepeatCount() == 0 && index < stories.size()) {
-                    if (reading) stopReading();
-                    else startReading();
                 }
                 return true;
             default:
@@ -385,7 +400,20 @@ public class NewsActivity extends Activity {
         heart.setAlpha(1f);
         heart.animate().setStartDelay(0).scaleX(1.15f).scaleY(1.15f).setDuration(220).withEndAction(() ->
                 heart.animate().alpha(0f).setStartDelay(350).setDuration(300).start()).start();
-        say(on ? Ui.tr("Mais assim", "More like this") : Ui.tr("Menos disso", "Less of this"));
+        say(on ? Ui.tr("Mais assim", "More like this") : Ui.tr("Gosto retirado", "Like taken back"));
+    }
+
+    /** ▼: less like this (its topic and source weigh less), or taken back. */
+    private void dislike(NewsOrder.Story s) {
+        boolean on = news.toggleDislike(s.id);
+        heart.set(ReelsActivity.Sign.UNHEART);
+        heart.animate().cancel();
+        heart.setScaleX(0.6f);
+        heart.setScaleY(0.6f);
+        heart.setAlpha(on ? 1f : 0.5f);
+        heart.animate().setStartDelay(0).scaleX(1.15f).scaleY(1.15f).setDuration(220).withEndAction(() ->
+                heart.animate().alpha(0f).setStartDelay(350).setDuration(300).start()).start();
+        say(on ? Ui.tr("Menos disso", "Less of this") : Ui.tr("Retirado", "Dislike taken back"));
     }
 
     private void openDetails(NewsOrder.Story s) {
