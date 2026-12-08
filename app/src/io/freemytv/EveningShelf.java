@@ -40,9 +40,13 @@ final class EveningShelf {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Map<String, Bitmap> images = new HashMap<>();
     private final List<String> loading = new ArrayList<>();
+    private volatile java.util.Set<String> keepUrls = new java.util.HashSet<>();
+    private volatile int generation;
+    private volatile boolean destroyed;
 
     private List<EveningPicks.Item> posters = new ArrayList<>(), cringe = new ArrayList<>();
-    private String built = "";
+    private long builtAt;
+    private int builtDays = -1;   // calendar days since they were picked, for "today" / "yesterday"
     final RectF card = new RectF(), list = new RectF();
     private final RectF[] posterRects = rects(POSTERS), rowRects = rects(MAX_ROWS + 1), listRects = rects(7);
     private final String[] posterTitle = new String[POSTERS], posterWhy = new String[POSTERS], rowTitle = new String[7], listTitle = new String[7];
@@ -107,25 +111,35 @@ final class EveningShelf {
         return index < ROW0 ? posterRects[index] : rowRects[index - ROW0];
     }
 
+    RectF listRectOf(int index) {
+        return listRects[index];
+    }
+
     void setPicks(List<EveningPicks.Item> p, List<EveningPicks.Item> c, long builtAt) {
         posters = new ArrayList<>(p.subList(0, Math.min(POSTERS, p.size())));
         cringe = new ArrayList<>(c.subList(0, Math.min(7, c.size())));
-        built = builtAt <= 0 ? "" : new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(new java.util.Date(builtAt));
+        this.builtAt = builtAt;
+        builtDays = EveningPicks.daysAgo(builtAt, System.currentTimeMillis(), java.util.TimeZone.getDefault());
         prepareText();
         java.util.Set<String> keep = new java.util.HashSet<>();
-        for (EveningPicks.Item i : posters) keep.add(i.image);
-        for (EveningPicks.Item i : cringe) keep.add(i.image);
+        for (EveningPicks.Item i : posters) if (i.image != null) keep.add(i.image);
+        for (EveningPicks.Item i : cringe) if (i.image != null) keep.add(i.image);
+        keepUrls = keep;
+        List<Bitmap> drop = new ArrayList<>();
         synchronized (images) {   // yesterday's pictures go: the launcher runs for weeks
             for (java.util.Iterator<Map.Entry<String, Bitmap>> it = images.entrySet().iterator(); it.hasNext(); ) {
                 Map.Entry<String, Bitmap> e = it.next();
                 if (!keep.contains(e.getKey())) {
-                    e.getValue().recycle();
+                    drop.add(e.getValue());
                     it.remove();
                 }
             }
         }
-        for (int i = 0; i < posters.size(); i++) want(posters.get(i).image, true);   // (a second row may come with the layout)
-        for (EveningPicks.Item i : cringe) want(i.image, false);
+        recycleLater(drop);
+        if (shapedPosterW > 0 && shapedRowH > 0) {
+            for (int i = 0; i < posters.size(); i++) want(posters.get(i).image, true);
+            for (EveningPicks.Item i : cringe) want(i.image, false);
+        }
     }
 
     /** The card fills `r`; the list covers `listArea` when open. */
@@ -136,8 +150,8 @@ final class EveningShelf {
         head.setTextSize(27 * k);
         small.setTextSize(19 * k);
         title.setTextSize(21 * k);
-        why.setTextSize(17 * k);
-        chip.setTextSize(15 * k);
+        why.setTextSize(19 * k);
+        chip.setTextSize(17 * k);
         float pad = 28 * k, top = r.top + 70 * k, bottom = r.bottom - 26 * k, h = bottom - top, gap = 22 * k;
         // Two rows of 4 portrait (2:3) posters when the card is tall enough, else one row
         int lines = h > 520 * k ? 2 : 1;
@@ -157,23 +171,76 @@ final class EveningShelf {
         for (int i = 0; i < 7; i++) listRects[i].set(listArea.left + pad, lt + i * lh, listArea.right - pad, lt + i * lh + lh - 6 * k);
         prepareText();
         // The pictures are shaped to their cells' size: cells of another size get them shaped again (not stretched)
-        if (Math.round(posterRects[0].width()) != shapedPosterW || Math.round(rowRects[0].height()) != shapedRowH) {
-            shapedPosterW = Math.round(posterRects[0].width());
-            shapedRowH = Math.round(rowRects[0].height());
+        int pwInt = Math.round(posterRects[0].width()), rhInt = Math.round(rowRects[0].height());
+        if (pwInt > 0 && rhInt > 0 && (pwInt != shapedPosterW || rhInt != shapedRowH)) {
+            shapedPosterW = pwInt;
+            shapedRowH = rhInt;
+            generation++;
+            List<Bitmap> drop;
             synchronized (images) {
-                for (Bitmap b : images.values()) b.recycle();
+                drop = new ArrayList<>(images.values());
                 images.clear();
+                loading.clear();
             }
+            recycleLater(drop);
             for (EveningPicks.Item i : posters) want(i.image, true);
             for (EveningPicks.Item i : cringe) want(i.image, false);
         }
     }
 
+    private void recycleLater(List<Bitmap> list) {
+        if (list.isEmpty()) return;
+        main.postDelayed(() -> {
+            for (Bitmap b : list) if (b != null && !b.isRecycled()) b.recycle();
+        }, 1000);
+    }
+
+    void trim() {
+        generation++;
+        shapedPosterW = -1;
+        shapedRowH = -1;
+        List<Bitmap> drop;
+        synchronized (images) {
+            drop = new ArrayList<>(images.values());
+            images.clear();
+            loading.clear();
+        }
+        recycleLater(drop);
+    }
+
+    void destroy() {
+        destroyed = true;
+        io.shutdownNow();
+        synchronized (images) {
+            for (Bitmap b : images.values()) if (b != null && !b.isRecycled()) b.recycle();
+            images.clear();
+            loading.clear();
+        }
+    }
+
     private int shapedPosterW = -1, shapedRowH = -1;
+
+    /** Past midnight the picks are yesterday's: the label says so (called from the home screen's tick). */
+    void dateChanged() {
+        int days = EveningPicks.daysAgo(builtAt, System.currentTimeMillis(), java.util.TimeZone.getDefault());
+        if (days == builtDays) return;
+        builtDays = days;
+        prepareText();
+        changed.run();
+    }
+
+    private String builtLabel() {
+        if (builtDays < 0) return "";
+        java.util.Date at = new java.util.Date(builtAt);
+        String time = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(at);
+        if (builtDays == 0) return Ui.tr("feito hoje às ", "picked today at ") + time;
+        if (builtDays == 1) return Ui.tr("feito ontem às ", "picked yesterday at ") + time;
+        return Ui.tr("feito em ", "picked on ") + new java.text.SimpleDateFormat("dd.MM", java.util.Locale.ROOT).format(at);
+    }
 
     private void prepareText() {
         tonightLabel = Ui.tr("Para esta noite", "Tonight");
-        builtLabel = built.isEmpty() ? "" : Ui.tr("feito hoje às ", "picked today at ") + built;
+        builtLabel = builtLabel();
         cringeLabel = Ui.tr("Cringe para esta noite", "Cringe for tonight");
         allLabel = String.format(Ui.tr("Todas as %d dicas  ›", "All %d tips  ›"), listCount());
         tipOnly = Ui.tr("só dica", "tip only");
@@ -335,14 +402,22 @@ final class EveningShelf {
             w.draw(c);
             c.restore();
         }
-        // The check: a round button at the row's end, white when it has the focus (→ from the row)
-        float d = Math.min(44 * k, r.height() - 16 * k);
+        // The check: a round button at the row's end, scaled and labeled when focused (→ from the row)
+        float d = Math.min(44 * k, r.height() - 16 * k) * (onCheck ? 1.15f : 1f);
         tmp.set(r.right - 12 * k - d, r.centerY() - d / 2, r.right - 12 * k, r.centerY() + d / 2);
         fill.setColor(onCheck ? 0xFFFFFFFF : f > 0.5f ? 0x1A111114 : Ui.alpha(ink, 0.12f));
         c.drawOval(tmp, fill);
         small.setColor(onCheck || f > 0.5f ? 0xFF111114 : Ui.alpha(ink, 0.8f));
         c.drawText(seenLabel, tmp.centerX() - seenW / 2, tmp.centerY() + 7 * k, small);
-        if (!item.playable()) {
+        if (onCheck) {
+            String wLabel = Ui.tr("Visto", "Watched");
+            float wLen = chip.measureText(wLabel), pW = wLen + 22 * k;
+            tmp.set(tmp.left - 8 * k - pW, r.centerY() - 16 * k, tmp.left - 8 * k, r.centerY() + 16 * k);
+            fill.setColor(0xFFFFFFFF);
+            c.drawRoundRect(tmp, 16 * k, 16 * k, fill);
+            chip.setColor(0xFF111114);
+            c.drawText(wLabel, tmp.left + 11 * k, r.centerY() + 6 * k, chip);
+        } else if (!item.playable()) {
             small.setColor(f > 0.5f ? 0x99111114 : Ui.alpha(ink, 0.5f));
             c.drawText(tipOnly, r.right - 12 * k - d - 14 * k - tipOnlyW, r.top + 30 * k, small);
         }
@@ -351,7 +426,8 @@ final class EveningShelf {
     // MARK: - Pictures
 
     private void want(String url, boolean poster) {
-        if (url == null || url.isEmpty()) return;
+        if (destroyed || url == null || url.isEmpty() || posterRects[0].width() <= 0 || rowRects[0].height() <= 0) return;
+        final int gen = generation;
         synchronized (images) {
             if (images.containsKey(url) || loading.contains(url)) return;
             loading.add(url);
@@ -362,6 +438,7 @@ final class EveningShelf {
         io.execute(() -> {
             Bitmap shaped = null;
             try {
+                if (destroyed || gen != generation) return;
                 Bitmap src = fetch(url, poster ? 900 : 1000);   // covers big enough for the taller rows
                 if (src != null) {
                     shaped = poster ? poster(src, pw, ph, 14 * scale) : cover(src, tw, th, 8 * scale);
@@ -372,11 +449,13 @@ final class EveningShelf {
             }
             final Bitmap done = shaped;
             main.post(() -> {
+                boolean accept = !destroyed && done != null && gen == generation && keepUrls.contains(url);
                 synchronized (images) {
                     loading.remove(url);
-                    if (done != null) images.put(url, done);
+                    if (accept) images.put(url, done);
                 }
-                if (done != null) changed.run();
+                if (accept) changed.run();
+                else if (done != null && !done.isRecycled()) done.recycle();
             });
         });
     }

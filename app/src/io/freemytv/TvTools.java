@@ -86,7 +86,7 @@ final class TvTools {
                         + "Возвращает короткую сводку найденного.",
                 new JSONObject().put("query", str("Что искать, полным вопросом по-русски")), "query"));
         t.put(fn("turn_off_tv", "Выключить телевизор (режим ожидания).", new JSONObject()));
-        if (News.get(c).enabled()) {
+        if (News.enabledOnDisk(c)) {
             t.put(fn("read_news", "Зачитать вслух непрочитанные новости из ленты «Новости» на телевизоре: лента откроется и сама "
                     + "прочитает их по очереди коротко, твоим голосом. Для просьб «прочитай новости», «что в новостях».", new JSONObject()));
         }
@@ -119,7 +119,7 @@ final class TvTools {
             case "web_search":
                 return search(a.optString("query"));
             case "read_news": {
-                int n = News.get(c).unreadCount();
+                int n = News.unreadCountFromDisk(c);
                 if (n == 0) return "Непрочитанных новостей нет.";
                 Intent i = new Intent().setClassName("io.freemytv", NewsActivity.class.getName()).putExtra("read", true);
                 return start(c, i) ? "Лента открыта, непрочитанных новостей: " + n + ". Скажи одной короткой фразой, что начинаешь, "
@@ -172,10 +172,21 @@ final class TvTools {
 
     private static String openApp(Context c, String app) {
         String want = app.toLowerCase(Locale.ROOT).trim();
-        for (String[] a : launchable(c)) {
+        if (want.isEmpty()) return "Не расслышал название приложения.";
+        List<String[]> apps = launchable(c);
+        for (String[] a : apps) {
             if (a[1].toLowerCase(Locale.ROOT).equals(want)) {
                 Intent i = HomeApps.launchIntent(c.getPackageManager(), a[0]);
                 if (i != null && start(c, i)) return "Открыл " + a[1] + ".";
+            }
+        }
+        // Fallback: check Russian/English synonyms in NAMES[i][2]
+        for (String[] n : NAMES) {
+            for (String syn : n[2].split(",")) {
+                if (syn.trim().equals(want) || want.contains(syn.trim())) {
+                    Intent i = HomeApps.launchIntent(c.getPackageManager(), n[0]);
+                    if (i != null && start(c, i)) return "Открыл " + n[1] + ".";
+                }
             }
         }
         return "Не нашёл приложение «" + app + "».";
@@ -241,22 +252,38 @@ final class TvTools {
         JSONArray max = daily.getJSONArray("temperature_2m_max"), min = daily.getJSONArray("temperature_2m_min"),
                 code = daily.getJSONArray("weather_code");
         String where = place.optString("name") + (place.has("country") ? ", " + place.optString("country") : "");
-        return where + ": сейчас " + HomeData.degrees(now.getDouble("temperature_2m")) + ", "
-                + HomeData.condition(now.getInt("weather_code"), now.optInt("is_day", 1) == 1) + ". Сегодня от "
-                + HomeData.degrees(min.getDouble(0)) + " до " + HomeData.degrees(max.getDouble(0)) + ". Завтра от "
-                + HomeData.degrees(min.getDouble(1)) + " до " + HomeData.degrees(max.getDouble(1)) + ", "
-                + HomeData.condition(code.getInt(1), true) + ". Местное время " + now.optString("time").replaceFirst(".*T", "") + ".";
+        StringBuilder res = new StringBuilder(where + ": сейчас " + HomeData.degrees(now.getDouble("temperature_2m")) + ", "
+                + HomeData.condition(now.getInt("weather_code"), now.optInt("is_day", 1) == 1));
+        if (min.length() > 0 && max.length() > 0) {
+            res.append(". Сегодня от ").append(HomeData.degrees(min.getDouble(0))).append(" до ").append(HomeData.degrees(max.getDouble(0)));
+        }
+        if (min.length() >= 2 && max.length() >= 2 && code.length() >= 2) {
+            res.append(". Завтра от ").append(HomeData.degrees(min.getDouble(1))).append(" до ").append(HomeData.degrees(max.getDouble(1)))
+                    .append(", ").append(HomeData.condition(code.getInt(1), true));
+        }
+        res.append(". Местное время ").append(now.optString("time").replaceFirst(".*T", "")).append(".");
+        return res.toString();
     }
 
-    /** The web, through OpenAI's own search (a small model reads the pages and sums them up for speaking). */
+    /** Web search via Gemini Google Search grounding (or OpenAI web_search fallback). */
     private static String search(String query) throws Exception {
         if (query.trim().isEmpty()) return "Пустой запрос.";
-        JSONObject req = new JSONObject().put("model", "gpt-5.4-mini").put("reasoning", new JSONObject().put("effort", "none"))
-                .put("tools", new JSONArray().put(new JSONObject().put("type", "web_search").put("search_context_size", "low").put("user_location", new JSONObject()
-                        .put("type", "approximate").put("country", Config.TMDB_REGION).put("city", Config.CITY))))
-                .put("instructions", "Найди ответ в интернете и перескажи его по-русски для голосового помощника: 2-5 коротких "
-                        + "предложений, только факты, с датами, если важны, без ссылок и markdown. В конце коротко назови источник.")
+        String instructions = "Найди ответ в интернете и перескажи его по-русски для голосового помощника: 2-5 коротких "
+                + "предложений, только факты, с датами, если важны, без ссылок и markdown. В конце коротко назови источник.";
+        if (Gemini.enabled()) {
+            String out = Gemini.text(Config.GEMINI_MODEL, instructions, query, 600, true, 30_000);
+            String clean = out.replaceAll("\\(?\\[([^\\]]*)\\]\\([^)]*\\)\\)?", "$1").replaceAll("\\s+", " ").trim();
+            return clean.isEmpty() ? "Ничего не нашёл." : clean;
+        }
+        if (Config.OPENAI_KEY.trim().isEmpty()) return "Поиск не настроен (нет ключа).";
+        JSONObject loc = new JSONObject().put("type", "approximate").put("country", Config.TMDB_REGION);
+        if (!Config.CITY.trim().isEmpty()) loc.put("city", Config.CITY.trim());
+        JSONObject req = new JSONObject().put("model", Config.NEWS_MODEL)
+                .put("store", false)
+                .put("tools", new JSONArray().put(new JSONObject().put("type", "web_search").put("search_context_size", "low").put("user_location", loc)))
+                .put("instructions", instructions)
                 .put("input", query);
+        if (Config.NEWS_MODEL.matches("gpt-[5-9].*")) req.put("reasoning", new JSONObject().put("effort", "none"));
         java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL("https://api.openai.com/v1/responses").openConnection();
         h.setConnectTimeout(8000);
         h.setReadTimeout(40000);
@@ -280,7 +307,7 @@ final class TvTools {
                 JSONArray content = output.getJSONObject(i).optJSONArray("content");
                 for (int j = 0; content != null && j < content.length(); j++) text.append(content.getJSONObject(j).optString("text"));
             }
-            String answer = text.toString().replaceAll("\\(?\\[([^\\]]*)\\]\\([^)]*\\)\\)?", "").replaceAll("\\s+", " ").trim();
+            String answer = text.toString().replaceAll("\\(?\\[([^\\]]*)\\]\\([^)]*\\)\\)?", "$1").replaceAll("\\s+", " ").trim();
             return answer.isEmpty() ? "Ничего не нашёл." : answer;
         } finally {
             h.disconnect();
@@ -288,7 +315,7 @@ final class TvTools {
     }
 
     private static String weather(Context c) {
-        HomeData.Weather w = HomeData.get(c).weather;
+        HomeData.Weather w = HomeData.weatherFromDisk(c);
         if (Double.isNaN(w.temp)) return "Данных о погоде пока нет.";
         StringBuilder s = new StringBuilder("Сейчас " + HomeData.degrees(w.temp) + ", " + HomeData.condition(w.code, w.isDay)
                 + ". Сегодня от " + HomeData.degrees(w.min) + " до " + HomeData.degrees(w.max) + ".");

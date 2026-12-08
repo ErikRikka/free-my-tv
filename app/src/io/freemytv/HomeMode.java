@@ -154,15 +154,25 @@ final class HomeMode {
     }
 
     private static final String REMOTE_SERVICE = PKG + "/" + PKG + ".RemoteKeyService";
+    private static final String REMOTE_SERVICE_SHORT = PKG + "/.RemoteKeyService";
     private static final Pattern SERVICE = Pattern.compile("[\\w.]+/[\\w.$]+");
+
+    private static boolean isOurs(String component) {
+        return REMOTE_SERVICE.equals(component) || REMOTE_SERVICE_SHORT.equals(component);
+    }
 
     /** Adds ours to the enabled accessibility services (keeping the others, like TalkBack), or takes it out. */
     private static void remoteService(Context c, Adb adb, boolean on) throws IOException {
         String current = adb.shell("settings get secure enabled_accessibility_services").trim();
         if (current.equals("null")) current = "";
         List<String> others = new ArrayList<>();
+        boolean already = false;
         for (String one : current.split(":")) {
-            if (one.isEmpty() || one.equals(REMOTE_SERVICE)) continue;
+            if (one.isEmpty()) continue;
+            if (isOurs(one)) {
+                already = true;
+                continue;
+            }
             // Only plain component names go back into the shell command; anything else is left alone.
             if (!SERVICE.matcher(one).matches()) {
                 AppLog.w("accessibility services left as they are: unexpected entry");
@@ -170,7 +180,12 @@ final class HomeMode {
             }
             others.add(one);
         }
-        if (on == current.contains(REMOTE_SERVICE)) return;
+        if (on == already) {
+            if (on && !"1".equals(adb.shell("settings get secure accessibility_enabled").trim())) {
+                adb.shell("settings put secure accessibility_enabled 1");
+            }
+            return;
+        }
         List<String> list = new ArrayList<>(others);
         if (on) {
             JSONObject s = state(c);
@@ -276,7 +291,7 @@ final class HomeMode {
             adb.shell("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
             ModeJob.schedule(c, ModeJob.MEMORY, FREE, 120_000);
         } catch (Exception e) {
-            done(c, Ui.tr("Não deu para ligar o Free My TV: ", "Couldn't turn on Free My TV: ") + (Ui.ru ? Russian.text(e.getMessage() == null ? "" : e.getMessage()) : e.getMessage()));
+            done(c, Ui.tr("Não deu para ligar o Free My TV: ", "Couldn't turn on Free My TV: ") + errMsg(e));
         }
     }
 
@@ -327,16 +342,26 @@ final class HomeMode {
             adb.shell("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
             ModeJob.schedule(c, ModeJob.MEMORY, ORIGINAL, 120_000);
         } catch (Exception e) {
-            done(c, Ui.tr("Não deu para voltar ao original: ", "Couldn't go back to the original: ") + (Ui.ru ? Russian.text(e.getMessage() == null ? "" : e.getMessage()) : e.getMessage()));
+            done(c, Ui.tr("Não deu para voltar ao original: ", "Couldn't go back to the original: ") + errMsg(e));
         }
     }
 
-    /** The recorded home screen; without one, Google TV's; without that, the system picks (we leave the role). */
+    /** The recorded home screen; without one, Google TV's or Android TV's; without that, the system picks. */
     private static boolean restoreHome(Adb adb, String home) throws IOException {
         if (home.isEmpty() && adb.shell("pm path " + packageOf(GOOGLE_HOME)).contains("package:")) home = GOOGLE_HOME;
         if (!home.isEmpty()) {
             adb.shell("pm enable " + packageOf(home));
             if (adb.shell("cmd package set-home-activity '" + home + "'").contains("Success")) return true;
+        }
+        // Android 9 / missing recorded component fallback: re-enable TV_LAUNCHER and let the system pick or set its HOME activity.
+        if (adb.shell("pm path " + TV_LAUNCHER).contains("package:")) {
+            adb.shell("pm enable " + TV_LAUNCHER);
+            String query = adb.shell("cmd package query-activities --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME");
+            for (String line : query.split("\n")) {
+                line = line.trim();
+                if (line.startsWith(TV_LAUNCHER + "/")
+                        && adb.shell("cmd package set-home-activity '" + line + "'").contains("Success")) return true;
+            }
         }
         adb.shell("cmd role remove-role-holder --user 0 android.app.role.HOME " + PKG);
         return !homeHolder(adb).contains(PKG);
@@ -357,19 +382,22 @@ final class HomeMode {
                 }
                 String homePkg = packageOf(home), dreamPkg = packageOf(originalDream(s));
                 if (dreamPkg != null) adb.shell("pm enable " + dreamPkg);
-                JSONArray kept = new JSONArray();
-                for (String pkg : stringList(s, "disabled")) {
-                    if (!pkg.equals(GOOGLE_SETUP) && !pkg.equals(homePkg) && !pkg.equals(dreamPkg)) kept.put(pkg);
-                }
+                if (TV_LAUNCHER.equals(homePkg)) adb.shell("pm enable " + TV_RECOMMENDATIONS);
                 // The screensaver first: if that fails, the revert isn't marked done and the next try does it again.
                 restoreScreensaver(adb, s);
-                s.put("homeReverted", true).put("disabled", kept);
-                save(app, s);
+                JSONObject latest = state(app);
+                JSONArray kept = new JSONArray();
+                for (String pkg : stringList(latest, "disabled")) {
+                    if (!pkg.equals(GOOGLE_SETUP) && !pkg.equals(homePkg) && !pkg.equals(dreamPkg)
+                            && !(TV_LAUNCHER.equals(homePkg) && pkg.equals(TV_RECOMMENDATIONS))) kept.put(pkg);
+                }
+                latest.put("homeReverted", true).put("disabled", kept);
+                save(app, latest);
                 notice(app, Ui.tr("O Início do Free My TV caiu 3 vezes seguidas; voltei para o Início original.",
                         "Free My TV's home screen crashed 3 times in a row; I switched back to the original one."));
                 adb.shell("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
             } catch (Exception e) {
-                AppLog.w("could not give the home screen back: " + e.getMessage());
+                AppLog.w("could not give the home screen back: " + (e.getMessage() == null ? e.toString() : e.getMessage()));
             }
         }
     }
@@ -400,7 +428,9 @@ final class HomeMode {
                 Set<String> wanted = new HashSet<>(stringList(s, "disabled"));
                 String dream = originalDream(s);
                 for (String pkg : targets(home, dream, s.optBoolean("setupHome", true))) {
-                    if (!reverted || !(pkg.equals(packageOf(home)) || pkg.equals(GOOGLE_SETUP) || pkg.equals(packageOf(dream)))) {
+                    boolean keepForRevert = pkg.equals(packageOf(home)) || pkg.equals(GOOGLE_SETUP)
+                            || pkg.equals(packageOf(dream)) || (TV_LAUNCHER.equals(packageOf(home)) && pkg.equals(TV_RECOMMENDATIONS));
+                    if (!reverted || !keepForRevert) {
                         wanted.add(pkg);
                     }
                 }
@@ -429,7 +459,7 @@ final class HomeMode {
                 latest.put("disabled", new JSONArray(sorted(disabled)));
                 save(app, latest);
             } catch (Exception e) {
-                notice(app, Ui.tr("Não consegui conferir o Free My TV: ", "Couldn't check Free My TV: ") + (Ui.ru ? Russian.text(e.getMessage() == null ? "" : e.getMessage()) : e.getMessage()));
+                notice(app, Ui.tr("Não consegui conferir o Free My TV: ", "Couldn't check Free My TV: ") + errMsg(e));
                 return;
             }
             if (!fixed.isEmpty()) {
@@ -493,10 +523,18 @@ final class HomeMode {
 
     /** Apps that saved a Wi-Fi network ("cname" in the Wi-Fi service's list of saved networks). */
     private static Set<String> wifiOwners(Adb adb) throws IOException {
+        String out = adb.shell("d=$(dumpsys wifi) && echo __WIFI_OK__ && printf '%s\\n' \"$d\" | grep -o 'cname=[^ ]*'");
+        if (!out.contains("__WIFI_OK__")) throw new IOException("could not check saved Wi-Fi networks");
         Set<String> owners = new HashSet<>();
-        Matcher m = Pattern.compile("cname=([\\w.]+)").matcher(adb.shell("dumpsys wifi | grep -o 'cname=[^ ]*'"));
+        Matcher m = Pattern.compile("cname=([\\w.]+)").matcher(out);
         while (m.find()) owners.add(m.group(1));
         return owners;
+    }
+
+    private static String errMsg(Throwable t) {
+        String msg = t.getMessage();
+        if (msg == null || msg.isEmpty()) msg = t.getClass().getSimpleName();
+        return Ui.ru ? Russian.text(msg) : msg;
     }
 
     /** The recorded home screen of the TV, as {@link #realHome}. */

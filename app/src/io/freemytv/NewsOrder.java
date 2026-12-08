@@ -88,10 +88,12 @@ final class NewsOrder {
         return new ArrayList<>(l.subList(0, Math.min(room, l.size())));
     }
 
-    /** What's worth sending to the model: not seen yet, at most 36 hours old, newest first, at most 120. */
+    /** What's worth sending to the model: not seen yet, at most 36 hours old, not far in the future, newest first, at most 120. */
     static List<NewsFeeds.Item> freshest(List<NewsFeeds.Item> items, Set<String> seen, long now) {
         List<NewsFeeds.Item> l = new ArrayList<>();
-        for (NewsFeeds.Item i : items) if (i.id != null && !seen.contains(i.id) && i.at > 0 && now - i.at <= FRESH) l.add(i);
+        for (NewsFeeds.Item i : items) {
+            if (i.id != null && !seen.contains(i.id) && i.at > 0 && i.at <= now + 3_600_000L && now - i.at <= FRESH) l.add(i);
+        }
         Collections.sort(l, (a, b) -> Long.compare(b.at, a.at));
         return new ArrayList<>(l.subList(0, Math.min(MAX_BATCH_INPUT, l.size())));
     }
@@ -114,10 +116,10 @@ final class NewsOrder {
 
     static final long KEEP = 48 * 3600_000L;
 
-    /** Stories more than two days old go (after a week with the TV off, last week's news isn't new). */
+    /** Stories more than two days old (or invalid future dates) go. */
     static List<Story> dropStale(List<Story> stories, long now) {
         List<Story> out = new ArrayList<>();
-        for (Story s : stories) if (now - s.at <= KEEP) out.add(s);
+        for (Story s : stories) if (s.at <= now + 3_600_000L && now - s.at <= KEEP) out.add(s);
         return out;
     }
 

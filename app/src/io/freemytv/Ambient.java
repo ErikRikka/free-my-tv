@@ -61,9 +61,14 @@ final class Ambient {
 
     void start() {
         if (on) return;
-        if (audio.isMusicActive()) return;   // something already plays (music on the TV itself): no fire on top of it
+        if (audio == null || audio.isMusicActive()) return;   // something already plays (music on the TV itself): no fire on top of it
         if (loop == null) {
-            loop = new Loop(context);
+            loop = new Loop(context, () -> handler.post(() -> {
+                if (on) {
+                    on = false;
+                    release();
+                }
+            }));
             loop.start();
         }
         on = true;
@@ -108,7 +113,8 @@ final class Ambient {
         return r * r;
     }
 
-    private void release() {
+    void release() {
+        on = false;
         handler.removeCallbacks(step);
         if (loop != null) loop.finish();
         loop = null;
@@ -124,24 +130,36 @@ final class Ambient {
     static final class Loop extends Thread {
         private static final int XFADE_S = 10;
         private final Context context;
+        private final Runnable onError;
         private volatile boolean done;
         private volatile float volume;
-        private AudioTrack track;
+        private volatile AudioTrack track;
 
-        Loop(Context c) {
+        Loop(Context c, Runnable onError) {
             super("campfire");
             context = c;
+            this.onError = onError;
         }
 
         void volume(float v) {
             volume = v;
             AudioTrack t = track;
-            if (t != null) t.setVolume(v);
+            if (t != null) {
+                try {
+                    t.setVolume(v);
+                } catch (RuntimeException ignored) {
+                }
+            }
         }
 
         AudioDeviceInfo routed() {
             AudioTrack t = track;
-            return t == null ? null : t.getRoutedDevice();
+            if (t == null) return null;
+            try {
+                return t.getRoutedDevice();
+            } catch (RuntimeException ignored) {
+                return null;
+            }
         }
 
         void finish() {
@@ -157,9 +175,9 @@ final class Ambient {
                     MediaExtractor ex = new MediaExtractor();
                     MediaCodec codec = null;
                     try {
-                        android.content.res.AssetFileDescriptor fd = context.getResources().openRawResourceFd(R.raw.fire);
-                        ex.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
-                        fd.close();
+                        try (android.content.res.AssetFileDescriptor fd = context.getResources().openRawResourceFd(R.raw.fire)) {
+                            ex.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
+                        }
                         ex.selectTrack(0);
                         MediaFormat f = ex.getTrackFormat(0);
                         int channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
@@ -206,12 +224,15 @@ final class Ambient {
                                 channels = codec.getOutputFormat().getInteger(MediaFormat.KEY_CHANNEL_COUNT);
                             }
                             if (o < 0) continue;
-                            java.nio.ShortBuffer pcm = codec.getOutputBuffer(o).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+                            java.nio.ByteBuffer outBuf = codec.getOutputBuffer(o);
+                            outBuf.position(info.offset);
+                            outBuf.limit(info.offset + info.size);
+                            java.nio.ShortBuffer pcm = outBuf.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer();
                             int frames = info.size / 2 / Math.max(1, channels);
                             if (mono.length < frames) mono = new short[frames];
                             for (int j = 0; j < frames; j++) {
                                 int sum = 0;
-                                for (int ch = 0; ch < channels; ch++) sum += pcm.get(info.offset / 2 + j * channels + ch);
+                                for (int ch = 0; ch < channels; ch++) sum += pcm.get(j * channels + ch);
                                 mono[j] = (short) (sum / Math.max(1, channels));
                             }
                             codec.releaseOutputBuffer(o, false);
@@ -238,16 +259,18 @@ final class Ambient {
                             flush();
                         }
                         // The seam: the held-back end fading out into the start fading in.
-                        int n = Math.min(held, headN);
-                        short[] mix = new short[n];
-                        for (int j = 0; j < held - n; j++) play(ring, (ringAt + j) % ring.length, 1);
-                        for (int j = 0; j < n; j++) {
-                            double t = (j + 0.5) / n * Math.PI / 2;
-                            double v = ring[(ringAt + held - n + j) % ring.length] * Math.cos(t) + head[j] * Math.sin(t);
-                            mix[j] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(v)));
+                        if (!done) {
+                            int n = Math.min(held, headN);
+                            short[] mix = new short[n];
+                            for (int j = 0; j < held - n && !done; j++) play(ring, (ringAt + j) % ring.length, 1);
+                            for (int j = 0; j < n && !done; j++) {
+                                double t = (j + 0.5) / n * Math.PI / 2;
+                                double v = ring[(ringAt + held - n + j) % ring.length] * Math.cos(t) + head[j] * Math.sin(t);
+                                mix[j] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(v)));
+                            }
+                            flush();
+                            write(mix, n);
                         }
-                        flush();
-                        write(mix, n);
                     } finally {
                         if (codec != null) {
                             try {
@@ -260,7 +283,10 @@ final class Ambient {
                     }
                 }
             } catch (Exception e) {
-                if (!done) AppLog.w("campfire: " + e);
+                if (!done) {
+                    AppLog.w("campfire: " + e);
+                    if (onError != null) onError.run();
+                }
             } finally {
                 AudioTrack t = track;
                 track = null;
@@ -291,8 +317,10 @@ final class Ambient {
         }
 
         private void write(short[] pcm, int n) {
+            AudioTrack t = track;
+            if (t == null) return;
             for (int off = 0; off < n && !done; ) {
-                int w = track.write(pcm, off, n - off);
+                int w = t.write(pcm, off, n - off);
                 if (w <= 0) break;
                 off += w;
             }

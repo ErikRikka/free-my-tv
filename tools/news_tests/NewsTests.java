@@ -195,5 +195,9 @@ public final class NewsTests {
             String s = NewsFeeds.readCapped(new ByteArrayInputStream(big), 2 * 1024 * 1024);
             check(s.length() <= 2 * 1024 * 1024 && s.length() > 1024 * 1024, "capped at " + s.length());
         }));
+        run("unescapeOutOfRange", () -> {
+            String decoded = NewsFeeds.plain("a-&#999999999;-&#x110000;-&#99999999999999999;-&#x41;-b");
+            check("a-?-?-?-A-b".equals(decoded), "decoded " + decoded);
+        });
     }
 }

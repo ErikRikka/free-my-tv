@@ -189,10 +189,20 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         final java.util.Set<Bitmap> gone = new java.util.HashSet<>();
         for (Slide s : new Slide[] {current, incoming, prepared}) {
             if (s == null) continue;
-            gone.add(s.image);
-            gone.add(s.frost);
+            if (s.image != null) gone.add(s.image);
+            if (s.frost != null) gone.add(s.frost);
         }
-        if (!gone.isEmpty()) handler.postDelayed(() -> { for (Bitmap b : gone) b.recycle(); }, 1000);
+        Glass g = glass;
+        if (g != null) {
+            if (g.slope != null) gone.add(g.slope);
+            if (g.cover != null) gone.add(g.cover);
+            if (g.shadow != null) gone.add(g.shadow);
+        }
+        if (!gone.isEmpty()) {
+            handler.postDelayed(() -> {
+                for (Bitmap b : gone) if (!b.isRecycled()) b.recycle();
+            }, 1000);
+        }
         current = incoming = prepared = null;
         glass = null;
         slides = 0;
@@ -201,6 +211,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
 
     @Override protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        stop();
         worker.shutdownNow();
     }
 
@@ -289,35 +300,44 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             prepareNext();
             return;
         }
+        if (!running || worker.isShutdown()) return;
         decoding = true;
         final int gen = generation;
         final Recs.Pick chosen = pick;
-        worker.execute(() -> {
-            Bitmap[] images = null;
-            float[] light = new float[2];
-            try {
-                images = Backdrop.photo(file, PW, PH, light);
-                images[0] = Backdrop.gpu(withScrims(images[0], light[0], light[1]));
-            } catch (Exception | OutOfMemoryError e) {
-                AppLog.w("screensaver: photo for “" + chosen.title + "”: " + e.getMessage());
-            }
-            final Bitmap[] ready = images;
-            handler.post(() -> {
-                if (gen != generation) {
-                    // The screensaver closed while the photo was loading: free the memory right away.
-                    if (ready != null) for (Bitmap b : ready) b.recycle();
-                    return;
+        try {
+            worker.execute(() -> {
+                Bitmap[] images = null;
+                float[] light = new float[2];
+                try {
+                    images = Backdrop.photo(file, PW, PH, light);
+                    images[0] = Backdrop.gpu(withScrims(images[0], light[0], light[1]));
+                } catch (Exception | OutOfMemoryError e) {
+                    if (images != null) {
+                        for (Bitmap b : images) if (b != null && !b.isRecycled()) b.recycle();
+                        images = null;
+                    }
+                    AppLog.w("screensaver: photo for “" + chosen.title + "”: " + e.getMessage());
                 }
-                decoding = false;
-                if (ready == null) {
-                    failed.add(Recs.key(chosen));
-                    prepareNext();
-                    return;
-                }
-                prepared = newSlide(chosen, ready[0], ready[1], light[0], light[1]);
-                invalidate();
+                final Bitmap[] ready = images;
+                handler.post(() -> {
+                    if (gen != generation || !running) {
+                        // The screensaver closed while the photo was loading: free the memory right away.
+                        if (ready != null) for (Bitmap b : ready) if (b != null && !b.isRecycled()) b.recycle();
+                        return;
+                    }
+                    decoding = false;
+                    if (ready == null) {
+                        failed.add(Recs.key(chosen));
+                        prepareNext();
+                        return;
+                    }
+                    prepared = newSlide(chosen, ready[0], ready[1], light[0], light[1]);
+                    invalidate();
+                });
             });
-        });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            decoding = false;
+        }
     }
 
     private Slide newSlide(Recs.Pick pick, Bitmap image, Bitmap frost, float lightCaption, float lightClock) {
@@ -573,7 +593,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     /** Builds the glass clock's digits in the background (once a minute) and swaps them in when they're ready. */
     private void buildGlass(String text) {
         glassFor = text;
-        if (glassShader == null || text.isEmpty()) {
+        if (glassShader == null || text.isEmpty() || !running || worker.isShutdown()) {
             chromeDirty = true;
             return;
         }
@@ -582,17 +602,36 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         paint.setColor(0xFFFFFFFF);
         final float right = RIGHT * k, top = CLOCK_TOP * k, scale = k;
         final int gen = generation;
-        worker.execute(() -> {
-            Glass g = makeGlass(text, paint, right, top, scale);
-            handler.post(() -> {
-                if (gen != generation || !text.equals(glassFor)) return;
-                glass = g;
-                glassShader.setInputShader("slope", nearest(g.slope));
-                glassShader.setInputShader("cover", nearest(g.cover));
-                chromeDirty = true;
-                invalidate();
+        try {
+            worker.execute(() -> {
+                Glass g = makeGlass(text, paint, right, top, scale);
+                handler.post(() -> {
+                    if (gen != generation || !running || !text.equals(glassFor)) {
+                        recycleGlass(g, 0);
+                        return;
+                    }
+                    Glass old = glass;
+                    glass = g;
+                    if (old != null) recycleGlass(old, 1000);
+                    glassShader.setInputShader("slope", nearest(g.slope));
+                    glassShader.setInputShader("cover", nearest(g.cover));
+                    chromeDirty = true;
+                    invalidate();
+                });
             });
-        });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        }
+    }
+
+    private void recycleGlass(Glass g, long delayMs) {
+        if (g == null) return;
+        Runnable r = () -> {
+            if (g.slope != null && !g.slope.isRecycled()) g.slope.recycle();
+            if (g.cover != null && !g.cover.isRecycled()) g.cover.recycle();
+            if (g.shadow != null && !g.shadow.isRecycled()) g.shadow.recycle();
+        };
+        if (delayMs <= 0) r.run();
+        else handler.postDelayed(r, delayMs);
     }
 
     private static BitmapShader nearest(Bitmap b) {

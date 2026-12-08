@@ -65,6 +65,11 @@ final class Shadows {
         return size;
     }
 
+    void trim() {
+        for (Bitmap b : cache.values()) if (b != null && !b.isRecycled()) b.recycle();
+        cache.clear();
+    }
+
     private Bitmap mask(int radius, int b, int m, int w, int h) {
         long key = (long) radius << 48 | (long) b << 32 | (long) w << 16 | h;
         Bitmap mask = cache.get(key);

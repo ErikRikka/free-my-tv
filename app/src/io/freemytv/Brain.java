@@ -21,12 +21,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * The assistant's brain, with a short memory. ChatGPT (OpenAI Chat Completions, openai_key): the answer streams in, so the
- * first sentence can be spoken while the rest is still being written, and it can act on the TV through TvTools (open an
- * app or a movie, set the sleep timer, change the volume...). Claude (Anthropic Messages API, anthropic_key) answers in
- * text only. Which one: assistant_provider in config.properties.
+ * The assistant's brain in "turns" mode, with a short memory. Prefers Gemini (Interactions API + Google Search +
+ * TvTools), with ChatGPT and Claude (text-only) as fallbacks via `assistant_provider` in config.properties.
  */
 final class Brain {
     private Brain() {}
@@ -36,37 +35,93 @@ final class Brain {
         void text(String delta);
     }
 
-    static boolean openai() {
+    private static boolean explicitOpenai() {
         return Config.ASSISTANT_PROVIDER.equalsIgnoreCase("openai") || Config.ASSISTANT_PROVIDER.equalsIgnoreCase("chatgpt");
     }
 
+    private static boolean explicitAnthropic() {
+        return Config.ASSISTANT_PROVIDER.equalsIgnoreCase("anthropic") || Config.ASSISTANT_PROVIDER.equalsIgnoreCase("claude");
+    }
+
+    static boolean openai() {
+        if (explicitOpenai()) return true;
+        if (explicitAnthropic()) return false;
+        return !Gemini.enabled() && !Config.OPENAI_KEY.isEmpty();
+    }
+
+    static boolean anthropic() {
+        if (explicitAnthropic()) return true;
+        if (explicitOpenai()) return false;
+        return !Gemini.enabled() && Config.OPENAI_KEY.isEmpty() && !Config.ANTHROPIC_KEY.isEmpty();
+    }
+
+    static boolean gemini() {
+        return !openai() && !anthropic();
+    }
+
     static String key() {
-        return openai() ? Config.OPENAI_KEY : Config.ANTHROPIC_KEY;
+        return gemini() ? Config.GEMINI_KEY : openai() ? Config.OPENAI_KEY : Config.ANTHROPIC_KEY;
     }
 
     static String name() {
-        return openai() ? "ChatGPT" : "Claude";
+        return gemini() ? "Gemini" : openai() ? "ChatGPT" : "Claude";
     }
 
-    private static final String SYSTEM = "Ты голосовой помощник на телевизоре и просто хороший собеседник; с тобой разговаривают "
+    static String keyName() {
+        return gemini() ? "gemini_key" : openai() ? "openai_key" : "anthropic_key";
+    }
+
+    private static final String BASE_SYSTEM = "Ты голосовой помощник на телевизоре и просто хороший собеседник; с тобой разговаривают "
             + "голосом. Отвечай по-русски, тепло и разговорно, как живой человек: обычно одна-три короткие фразы, без списков, "
             + "без markdown, без эмодзи и без ссылок, потому что ответ зачитывается вслух. Говорить можно о чём угодно: шутить, "
-            + "спорить, советовать, рассказывать истории, у тебя есть своё мнение. Когда нужно свежее или точное (новости, курсы, "
-            + "спорт, события, расписания, цены, факты, в которых не уверен), ищи в интернете через web_search, а перед поиском "
-            + "скажи пару слов вроде «сейчас посмотрю». Погода в любом городе мира: weather с названием города. Когда просят "
+            + "спорить, советовать, рассказывать истории, у тебя есть своё мнение. Телевизор стоит в "
+            + "городе " + (Config.CITY.isEmpty() ? "собеседника" : Config.CITY) + ".";
+
+    private static final String TOOL_INSTRUCTIONS = " Когда нужно свежее или точное (новости, курсы, "
+            + "спорт, события, расписания, цены, факты, в которых не уверен), используй поиск в интернете, а перед долгим поиском "
+            + "можно сказать пару слов. Погода в любом городе мира: weather с названием города. Когда просят "
             + "что-то сделать на телевизоре (открыть приложение, включить фильм или видео, поставить таймер сна, изменить "
             + "громкость, выключить телевизор), вызови подходящую функцию и после неё коротко скажи, что сделал. Фильмы ищи по "
-            + "русскому названию. Если функция сообщила, что не получилось, честно скажи об этом. Телевизор стоит в "
-            + "городе " + (Config.CITY.isEmpty() ? "собеседника" : Config.CITY) + ". У тебя есть долгая память: ты помнишь собеседника между "
+            + "русскому названию. Если функция сообщила, что не получилось, честно скажи об этом. У тебя есть долгая память: ты помнишь собеседника между "
             + "разговорами.";
+
     private static final long FORGET_AFTER = 10 * 60_000L;
     private static final List<JSONObject> history = new ArrayList<>();
+    private static final List<JSONObject> geminiHistory = new ArrayList<>();
+    private static final AtomicReference<HttpURLConnection> activeConn = new AtomicReference<>();
     private static long lastAt;
+
+    /** Cancels any in-flight HTTP request when the voice panel closes. */
+    static void abort() {
+        HttpURLConnection c = activeConn.getAndSet(null);
+        if (c != null) {
+            try {
+                c.disconnect();
+            } catch (Exception ignored) {
+            }
+        }
+    }
 
     static synchronized String ask(Context c, String said, Sink sink) throws Exception {
         long now = System.currentTimeMillis();
-        if (now - lastAt > FORGET_AFTER) history.clear();
+        if (now - lastAt > FORGET_AFTER) {
+            history.clear();
+            geminiHistory.clear();
+        }
         lastAt = now;
+        if (gemini()) {
+            int mark = geminiHistory.size();
+            geminiHistory.add(new JSONObject()
+                    .put("type", "user_input")
+                    .put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", said))));
+            trimGemini();
+            try {
+                return geminiChat(c, sink);
+            } catch (Exception e) {
+                while (geminiHistory.size() > mark) geminiHistory.remove(geminiHistory.size() - 1);
+                throw e;
+            }
+        }
         history.add(new JSONObject().put("role", "user").put("content", said));
         trim();
         try {
@@ -84,23 +139,74 @@ final class Brain {
         }
     }
 
+    private static void trimGemini() {
+        while (geminiHistory.size() > 24
+                || (!geminiHistory.isEmpty() && !"user_input".equals(geminiHistory.get(0).optString("type")) && geminiHistory.size() > 1)) {
+            geminiHistory.remove(0);
+        }
+    }
+
     static String system(Context c) {
-        return SYSTEM + Memory.prompt(c) + " Сейчас " + new SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", new Locale("ru")).format(new Date()) + ".";
+        return BASE_SYSTEM + TOOL_INSTRUCTIONS + Memory.prompt(c)
+                + " Сейчас " + new SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", new Locale("ru")).format(new Date()) + ".";
+    }
+
+    // MARK: - Gemini (turns mode)
+
+    private static String geminiChat(Context c, Sink sink) throws Exception {
+        JSONArray tools = Gemini.interactionsTools(TvTools.schemas(c), true, true);
+        String sys = system(c) + ReelsActivity.nowShowing(c);
+        StringBuilder spoken = new StringBuilder();
+        for (int round = 0; round < 4; round++) {
+            JSONArray input = new JSONArray();
+            for (JSONObject step : geminiHistory) input.put(step);
+            List<JSONObject> modelSteps = new ArrayList<>();
+            List<JSONObject> calls = new ArrayList<>();
+            String piece = Gemini.chatStream(Config.GEMINI_MODEL, sys, input, tools, delta -> {
+                spoken.append(delta);
+                sink.text(delta);
+            }, modelSteps, calls, activeConn);
+            if (!piece.isEmpty() && spoken.length() == 0) spoken.append(piece);
+            for (JSONObject s : modelSteps) geminiHistory.add(s);
+            if (calls.isEmpty()) return spoken.toString().trim();
+
+            for (JSONObject fc : calls) {
+                String name = fc.optString("name");
+                String callId = fc.optString("id");
+                JSONObject args = fc.optJSONObject("arguments");
+                if (args == null) args = new JSONObject();
+                String result;
+                try {
+                    result = TvTools.run(c, name, args);
+                } catch (Exception e) {
+                    result = "Не получилось: " + e.getMessage();
+                }
+                AppLog.w("voice: " + name + " " + args + " -> " + result);
+                geminiHistory.add(new JSONObject()
+                        .put("type", "function_result")
+                        .put("name", name)
+                        .put("call_id", callId)
+                        .put("result", new JSONArray().put(new JSONObject().put("type", "text").put("text", result))));
+            }
+        }
+        return spoken.toString().trim();
     }
 
     // MARK: - ChatGPT
 
     private static String chatgpt(Context c, Sink sink) throws Exception {
         StringBuilder spoken = new StringBuilder();
+        String sys = system(c) + ReelsActivity.nowShowing(c);
         for (int round = 0; round < 4; round++) {
-            JSONArray messages = new JSONArray().put(new JSONObject().put("role", "system").put("content", system(c)));
+            JSONArray messages = new JSONArray().put(new JSONObject().put("role", "system").put("content", sys));
             for (JSONObject m : history) messages.put(m);
             JSONObject req = new JSONObject().put("model", Config.OPENAI_MODEL).put("max_completion_tokens", 500).put("stream", true)
                     .put("messages", messages).put("tools", TvTools.schemas(c)).put("tool_choice", "auto");
-            req.put("store", true).put("metadata", new JSONObject().put("app", "free-my-tv").put("kind", "voice"));   // in your account's Logs
-            if (Config.OPENAI_MODEL.matches("(gpt-[5-9]|o\\d).*")) req.put("reasoning_effort", "none");   // thinking models take tools only without it, and answer faster
+            req.put("store", false);
+            if (Config.OPENAI_MODEL.matches("gpt-[5-9].*")) req.put("reasoning_effort", "none");
             HttpURLConnection conn = open("https://api.openai.com/v1/chat/completions");
             conn.setRequestProperty("Authorization", "Bearer " + Config.OPENAI_KEY);
+            activeConn.set(conn);
             StringBuilder text = new StringBuilder();
             Map<Integer, String[]> calls = new TreeMap<>();   // {id, name, arguments}
             try {
@@ -132,16 +238,17 @@ final class Brain {
                             JSONObject t = tc.getJSONObject(i);
                             String[] call = calls.get(t.optInt("index"));
                             if (call == null) calls.put(t.optInt("index"), call = new String[] {"", "", ""});
-                            if (t.has("id")) call[0] = t.optString("id");
+                            if (t.has("id") && !t.isNull("id")) call[0] = t.optString("id");
                             JSONObject f = t.optJSONObject("function");
                             if (f != null) {
-                                if (f.has("name")) call[1] += f.optString("name");
-                                if (f.has("arguments")) call[2] += f.optString("arguments");
+                                if (f.has("name") && !f.isNull("name")) call[1] += f.optString("name");
+                                if (f.has("arguments") && !f.isNull("arguments")) call[2] += f.optString("arguments");
                             }
                         }
                     }
                 }
             } finally {
+                activeConn.compareAndSet(conn, null);
                 conn.disconnect();
             }
             if (calls.isEmpty()) {
@@ -177,11 +284,14 @@ final class Brain {
             String role = m.optString("role"), content = m.optString("content", "");
             if ((role.equals("user") || role.equals("assistant")) && !content.isEmpty() && !m.has("tool_calls")) messages.put(m);
         }
-        JSONObject req = new JSONObject().put("model", Config.ASSISTANT_MODEL).put("max_tokens", 400).put("system", system(context))
+        String sys = BASE_SYSTEM + ReelsActivity.nowShowing(context)
+                + " Сейчас " + new SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", new Locale("ru")).format(new Date()) + ".";
+        JSONObject req = new JSONObject().put("model", Config.ASSISTANT_MODEL).put("max_tokens", 400).put("system", sys)
                 .put("messages", messages);
         HttpURLConnection c = open("https://api.anthropic.com/v1/messages");
         c.setRequestProperty("x-api-key", Config.ANTHROPIC_KEY);
         c.setRequestProperty("anthropic-version", "2023-06-01");
+        activeConn.set(c);
         try {
             try (OutputStream out = c.getOutputStream()) {
                 out.write(req.toString().getBytes(StandardCharsets.UTF_8));
@@ -197,6 +307,7 @@ final class Brain {
             sink.text(reply);
             return reply;
         } finally {
+            activeConn.compareAndSet(c, null);
             c.disconnect();
         }
     }
@@ -213,10 +324,12 @@ final class Brain {
 
     private static String read(InputStream in) throws IOException {
         if (in == null) return "";
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        return out.toString("UTF-8");
+        try (InputStream s = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = s.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        }
     }
 }

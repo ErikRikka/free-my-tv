@@ -18,13 +18,9 @@ final class German {
             case "Next:": return "Weiter:";
             case "Now, %s.": return "Jetzt: %s.";
             case "Photo: ": return "Foto: ";
-            case "◀ stop": return "◀ Stopp";
-            case "◀ listen": return "◀ anhören";
             case "Nothing more to add": return "Mehr gibt es dazu nicht";
-            case "Reading aloud · ◀ stop": return "Wird vorgelesen · ◀ Stopp";
-            case "▲▼ next stories": return "▲▼ weitere Meldungen";
+            case "Reading aloud · ⏯ stop": return "Wird vorgelesen · ⏯ Stopp";
             case "OK — details": return "OK — Details";
-            case "▶ more like this": return "▶ mehr davon";
             case "talked about": return "im Gespräch";
             case "useful for the trip": return "wichtig für die Reise";
             case "Nothing new yet": return "Noch nichts Neues";
@@ -41,6 +37,7 @@ final class German {
             case "Check the internet connection.": return "Prüfe die Internetverbindung.";
             case "The VPN is off: Instagram may not open without it.": return "Das VPN ist aus: ohne es öffnet sich Instagram vielleicht nicht.";
             case "OK  try again     ·     Back  home": return "OK  erneut     ·     Zurück  Start";
+            case "Couldn't load video": return "Video konnte nicht geladen werden";
             case "Couldn't save: are you signed in?": return "Speichern fehlgeschlagen: bist du angemeldet?";
             case "Up / Down": return "Hoch / Runter";
             case "Next or previous reel": return "Nächstes oder vorheriges Reel";
@@ -74,7 +71,6 @@ final class German {
             case "← → to move · OK to drop · Back to cancel": return "← → verschieben · OK ablegen · Zurück abbrechen";
             case "Moving ": return "Verschiebe ";
             case ", position ": return ", Position ";
-            case ", tab ": return ", Tab ";
             case " of 3": return " von 3";
             case "Dollar": return "Dollar";
             case "Series": return "Serie";
@@ -158,6 +154,12 @@ final class German {
             case "No city with that name.": return "Keine Stadt mit diesem Namen.";
             case "Couldn't search now: ": return "Suche gerade nicht möglich: ";
             case "Quotes widget": return "Kurs-Widget";
+            case "Fireplace": return "Kamin";
+            case "Voice assistant": return "Sprachassistent";
+            case "Live": return "Live";
+            case "Turns": return "Zugweise";
+            case "No apps found.": return "Keine Apps gefunden.";
+            case "Shelf is full": return "Leiste ist voll";
             case "On": return "An";
             case "Off": return "Aus";
             case "Shelf": return "Leiste";
@@ -186,7 +188,10 @@ final class German {
             case "New stories: ": return "Neue Meldungen: ";
             case "Tonight": return "Für heute Abend";
             case "picked today at ": return "heute um ";
+            case "picked yesterday at ": return "gestern um ";
+            case "picked on ": return "vom ";
             case "Cringe for tonight": return "Cringe für heute Abend";
+            case "All %d tips": return "Alle %d Tipps";
             case "All %d tips  ›": return "Alle %d Tipps  ›";
             case "tip only": return "nur ein Tipp";
             case "Only a tip: look for ": return "Nur ein Tipp: such nach ";
@@ -195,7 +200,10 @@ final class German {
             case "Watched": return "Gesehen";
             case "Watched. Here's another one.": return "Gesehen. Hier ist der nächste.";
             case "◀ ▶ stories": return "◀ ▶ Meldungen";
-            case "▲ like  ▼ dislike": return "▲ mag ich  ▼ mag ich nicht";
+            case "▲ like": return "▲ mag ich";
+            case "▲ unlike": return "▲ Like zurücknehmen";
+            case "▼ dislike": return "▼ mag ich nicht";
+            case "▼ undo dislike": return "▼ zurücknehmen";
             case "⏯ listen": return "⏯ anhören";
             case "⏯ stop": return "⏯ stopp";
             case "Like taken back": return "Like zurückgenommen";
@@ -204,13 +212,11 @@ final class German {
             case "Tomorrow": return "Morgen";
             case "Popular": return "Beliebt";
             case "Trending": return "Im Trend";
-            case "For you": return "Für dich";
             case "Bookmarked": return "Gemerkt";
             case "New": return "Neu";
             case "just now": return "gerade eben";
-            case "New episodes: ": return "Neue Folgen: ";
-            case "Continue watching": return "Weiterschauen";
             case " on ": return " auf ";
+            case "": return "";
             case "Sleep timer off": return "Sleep-Timer aus";
             case "Sleep timer off.": return "Sleep-Timer aus.";
             case "Sleep in ": return "Aus in ";
@@ -234,6 +240,10 @@ final class German {
                 }
                 if (english.endsWith(" min ago")) return "vor " + english.substring(0, english.length() - 8) + " Min.";
                 if (english.endsWith(" h ago")) return "vor " + english.substring(0, english.length() - 6) + " Std.";
+                if (english.endsWith(" d ago")) {
+                    String n = english.substring(0, english.length() - 6);
+                    return "vor " + n + ("1".equals(n) ? " Tag" : " Tagen");
+                }
                 if (english.endsWith(" days ago")) return "vor " + english.substring(0, english.length() - 9) + " Tagen";
                 return english;
         }

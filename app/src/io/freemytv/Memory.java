@@ -20,7 +20,7 @@ import java.util.Locale;
 final class Memory {
     private Memory() {}
 
-    private static final int IN_PROMPT = 200, KEPT = 5000, RECENT = 8;
+    private static final int IN_PROMPT = 50, KEPT = 5000, RECENT = 8;
 
     private static File file(Context c) {
         return new File(c.getFilesDir(), "assistant-memory.json");
@@ -126,11 +126,11 @@ final class Memory {
         return fact.toLowerCase(Locale.ROOT).replace('ё', 'е').replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
     }
 
-    /** Forgets the facts that mention what, or everything for "всё". */
+    /** Forgets the facts and recent lines that mention what, or everything for "всё". */
     static synchronized String forget(Context c, String what) {
-        String w = what.trim().toLowerCase(Locale.ROOT);
+        String w = what.trim().toLowerCase(Locale.ROOT).replace('ё', 'е');
         if (w.isEmpty()) return "Не понял, что забыть.";   // a malformed call must not wipe everything
-        if (w.equals("всё") || w.equals("все") || w.equals("everything")) {
+        if (w.equals("все") || w.equals("everything")) {
             File f = file(c);
             if (f.exists()) f.renameTo(new File(f.getPath() + ".bak"));   // one step back, by hand, if it was a mistake
             store(c, new JSONObject());
@@ -139,13 +139,21 @@ final class Memory {
         if (w.replaceAll("[^\\p{L}\\p{N}]", "").length() < 3) return "Слишком коротко: скажи, что именно забыть.";
         JSONObject m = load(c);
         JSONArray facts = list(m, "facts"), kept = new JSONArray();
+        JSONArray recent = list(m, "recent"), keptRecent = new JSONArray();
         int gone = 0;
         for (int i = 0; i < facts.length(); i++) {
-            if (facts.optString(i).toLowerCase(Locale.ROOT).contains(w)) gone++;
-            else kept.put(facts.optString(i));
+            String item = facts.optString(i);
+            if (item.toLowerCase(Locale.ROOT).replace('ё', 'е').contains(w)) gone++;
+            else kept.put(item);
+        }
+        for (int i = 0; i < recent.length(); i++) {
+            String item = recent.optString(i);
+            if (item.toLowerCase(Locale.ROOT).replace('ё', 'е').contains(w)) gone++;
+            else keptRecent.put(item);
         }
         try {
             m.put("facts", kept);
+            m.put("recent", keptRecent);
         } catch (Exception ignored) {
         }
         store(c, m);

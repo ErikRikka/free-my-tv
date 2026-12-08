@@ -65,6 +65,8 @@ public class NewsActivity extends Activity {
     private boolean waitingDetails, reading;
     private Speaker voice;
     private int readFrom, queuedTo, heard;
+    private final Runnable autoRead = this::startReading;
+    private static final Object CACHE_LOCK = new Object();
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -157,7 +159,17 @@ public class NewsActivity extends Activity {
         setContentView(root);
         show(0);
         // Opened by the assistant to read the news: it says its few words and leaves first.
-        if (getIntent().getBooleanExtra("read", false)) ui.postDelayed(this::startReading, 3000);
+        if (getIntent().getBooleanExtra("read", false)) ui.postDelayed(autoRead, 3000);
+    }
+
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        ui.removeCallbacks(autoRead);
+        if (intent.getBooleanExtra("read", false) && !reading) {
+            if (details.getVisibility() == View.VISIBLE) closeDetails();
+            ui.postDelayed(autoRead, 500);
+        }
     }
 
     private TextView text(android.graphics.Typeface face, float size, int color) {
@@ -172,6 +184,9 @@ public class NewsActivity extends Activity {
     /** The story at index on screen, slid in from below (dir 1), above (-1) or just there (0). */
     private void show(int dir) {
         ui.removeCallbacks(markRead);
+        waitingDetails = false;
+        spin.cancel();
+        loading.setVisibility(View.GONE);
         shownAt = android.os.SystemClock.uptimeMillis();
         View old = page;
         page = index < stories.size() ? storyPage(stories.get(index)) : endPage();
@@ -199,7 +214,8 @@ public class NewsActivity extends Activity {
     /** The keys that do something on this story (no "details" where there's nothing more to tell). */
     private String hintsFor(NewsOrder.Story s) {
         return Ui.tr("◀ ▶ notícias", "◀ ▶ stories") + (s.more ? "\n" + Ui.tr("OK — detalhes", "OK — details") : "")
-                + "\n" + Ui.tr("▲ gosto  ▼ não gosto", "▲ like  ▼ dislike") + "\n" + (reading ? Ui.tr("⏯ parar", "⏯ stop") : Ui.tr("⏯ ouvir", "⏯ listen"));
+                + "\n" + (s.liked ? Ui.tr("▲ tirar gosto", "▲ unlike") : Ui.tr("▲ gosto", "▲ like")) + "  "
+                + (s.disliked ? Ui.tr("▼ tirar não gosto", "▼ undo dislike") : Ui.tr("▼ não gosto", "▼ dislike")) + "\n" + (reading ? Ui.tr("⏯ parar", "⏯ stop") : Ui.tr("⏯ ouvir", "⏯ listen"));
     }
 
     private long shownAt;
@@ -350,19 +366,25 @@ public class NewsActivity extends Activity {
         if (!down) return super.dispatchKeyEvent(e);
         switch (k) {
             case KeyEvent.KEYCODE_DPAD_RIGHT:   // the counter and bars are on top: the stories go sideways
-                stopReading();
+                ui.removeCallbacks(autoRead);
                 if (index < stories.size()) {
+                    boolean wasReading = reading;
+                    if (wasReading) stopReading();
                     leaving();
                     index++;
                     show(1);
+                    if (wasReading && index < stories.size()) startReading();
                 }
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                stopReading();
+                ui.removeCallbacks(autoRead);
                 if (index > 0) {
+                    boolean wasReading = reading;
+                    if (wasReading) stopReading();
                     leaving();
                     index--;
                     show(-1);
+                    if (wasReading) startReading();
                 }
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
@@ -374,6 +396,7 @@ public class NewsActivity extends Activity {
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
             case KeyEvent.KEYCODE_MEDIA_PLAY:
             case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                ui.removeCallbacks(autoRead);
                 if (e.getRepeatCount() == 0 && index < stories.size()) {
                     if (reading) stopReading();
                     else startReading();
@@ -381,6 +404,7 @@ public class NewsActivity extends Activity {
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
+                ui.removeCallbacks(autoRead);
                 if (index < stories.size() && e.getRepeatCount() == 0 && !waitingDetails && stories.get(index).more) {
                     stopReading();
                     openDetails(stories.get(index));
@@ -393,6 +417,9 @@ public class NewsActivity extends Activity {
 
     private void like(NewsOrder.Story s) {
         boolean on = news.toggleLike(s.id);
+        s.liked = on;   // ▲ again takes it back, and once more likes it again: the hint says which comes next
+        if (on) s.disliked = false;
+        hints.setText(hintsFor(s));
         heart.set(on ? ReelsActivity.Sign.HEART : ReelsActivity.Sign.UNHEART);
         heart.animate().cancel();
         heart.setScaleX(0.6f);
@@ -406,6 +433,9 @@ public class NewsActivity extends Activity {
     /** ▼: less like this (its topic and source weigh less), or taken back. */
     private void dislike(NewsOrder.Story s) {
         boolean on = news.toggleDislike(s.id);
+        s.disliked = on;
+        if (on) s.liked = false;
+        hints.setText(hintsFor(s));
         heart.set(ReelsActivity.Sign.UNHEART);
         heart.animate().cancel();
         heart.setScaleX(0.6f);
@@ -423,10 +453,10 @@ public class NewsActivity extends Activity {
             spin.start();
         }
         news.details(s.id, text -> {
+            if (isFinishing() || index >= stories.size() || stories.get(index) != s) return;   // moved on meanwhile
             waitingDetails = false;
             spin.cancel();
             loading.setVisibility(View.GONE);
-            if (isFinishing() || index >= stories.size() || stories.get(index) != s) return;   // moved on meanwhile
             if (text == null) {
                 say(Ui.tr("Não deu para carregar os detalhes", "Couldn't load details"));
                 return;
@@ -510,20 +540,32 @@ public class NewsActivity extends Activity {
         if (f.exists() || !fetch) return f;
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
-        File part = new File(f.getPath() + ".part");
+        File part = new File(f.getPath() + "." + Thread.currentThread().getId() + ".part");
+        long total = 0;
+        final long maxBytes = 10L * 1024 * 1024;
         try {
             HttpURLConnection c = (HttpURLConnection) new URL(NewsFeeds.encodeUrl(url)).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36");
-            try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            try {
+                if (c.getResponseCode() != 200) return f;
+                try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while (total < maxBytes && (n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        total += n;
+                    }
+                }
             } finally {
                 c.disconnect();
             }
-            if (!part.renameTo(f)) return f;
+            if (total <= 0 || !part.renameTo(f)) {
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+                return f;
+            }
             prune(dir);
         } catch (Exception e) {
             //noinspection ResultOfMethodCallIgnored
@@ -545,17 +587,19 @@ public class NewsActivity extends Activity {
 
     /** The cache stays under 60 MB: the oldest pictures go first. */
     private static void prune(File dir) {
-        File[] all = dir.listFiles();
-        if (all == null) return;
-        long total = 0;
-        for (File f : all) total += f.length();
-        if (total <= CACHE_MAX) return;
-        java.util.Arrays.sort(all, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-        for (File f : all) {
-            if (total <= CACHE_MAX * 3 / 4) break;
-            total -= f.length();
-            //noinspection ResultOfMethodCallIgnored
-            f.delete();
+        synchronized (CACHE_LOCK) {
+            File[] all = dir.listFiles((d, name) -> !name.endsWith(".part"));
+            if (all == null) return;
+            long total = 0;
+            for (File f : all) total += f.length();
+            if (total <= CACHE_MAX) return;
+            java.util.Arrays.sort(all, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            for (File f : all) {
+                if (total <= CACHE_MAX * 3 / 4) break;
+                total -= f.length();
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
         }
     }
 
@@ -563,10 +607,16 @@ public class NewsActivity extends Activity {
 
     private static final int SPOKEN = 500;
     /** How the news is read: a live radio host, not an announcer reading a list. */
-    private static final String HOST = "Ты ведущий живого радиовыпуска новостей и рассказываешь их другу, а не зачитываешь сводку. "
-            + "Говори естественно, с живой интонацией: меняй темп, делай короткие паузы между мыслями, выделяй голосом главное. "
-            + "Лёгкие и забавные новости — с улыбкой в голосе, тяжёлые — спокойнее и серьёзнее. Бодро, но без крика, пафоса и "
-            + "дикторской монотонности. Язык — как в тексте.";
+    private static String hostStyle() {
+        if (Ui.ru) {
+            return "Ты ведущий живого радиовыпуска новостей и рассказываешь их другу, а не зачитываешь сводку. "
+                    + "Говори естественно, с живой интонацией: меняй темп, делай короткие паузы между мыслями, выделяй голосом главное. "
+                    + "Лёгкие и забавные новости — с улыбкой в голосе, тяжёлые — спокойнее и серьёзнее. Бодро, но без крика, пафоса и "
+                    + "дикторской монотонности. Язык — как в тексте.";
+        }
+        return "Read like a warm, natural radio news host telling a friend what happened today: lively pacing, natural pauses, "
+                + "no announcer stiffness.";
+    }
 
     /** The host's few words before a story: where the reading starts, a new topic, the same one again, the last. */
     private String lead(int i) {
@@ -582,13 +632,14 @@ public class NewsActivity extends Activity {
     private void startReading() {
         if (reading || index >= stories.size() || isFinishing()) return;
         reading = true;
-        voice = new Speaker(this, HOST, Config.NEWS_VOICE);
+        String voiceName = Gemini.enabled() ? Config.GEMINI_NEWS_VOICE : Config.NEWS_VOICE;
+        voice = new Speaker(this, hostStyle(), voiceName);
         readFrom = index;
         queuedTo = index;
         heard = 0;
         queueAhead();
         note.animate().cancel();
-        note.setText(Ui.tr("Lendo em voz alta · ◀ parar", "Reading aloud · ◀ stop"));
+        note.setText(Ui.tr("Lendo em voz alta · ⏯ parar", "Reading aloud · ⏯ stop"));
         note.setAlpha(1f);
         hints.setText(hintsFor(stories.get(index)));
         ui.postDelayed(follow, 250);
@@ -636,10 +687,13 @@ public class NewsActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        ui.removeCallbacks(autoRead);
+        leaving();
         stopReading();   // another app in front, or the TV asleep: the voice stops with the screen
     }
 
     @Override protected void onDestroy() {
+        spin.cancel();
         ui.removeCallbacksAndMessages(null);
         images.shutdownNow();
         super.onDestroy();

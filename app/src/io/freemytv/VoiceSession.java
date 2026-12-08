@@ -39,7 +39,9 @@ final class VoiceSession extends VoiceInteractionSession {
     private TextView status, heard, answer;
     private volatile boolean busy, closing;
     private volatile Speaker speaker;   // the conversation's thread drops it while the main thread may stop it
-    private volatile Live live;
+    private volatile LiveSession live;
+    private volatile Thread convThread;
+    private volatile String lastAnswer = "";
     private volatile long endedAt;
 
     VoiceSession(Context c) {
@@ -93,8 +95,14 @@ final class VoiceSession extends VoiceInteractionSession {
             finish();
             return;
         }
+        if ("off".equalsIgnoreCase(Prefs.voiceModeOnDisk(context))) {
+            show("Помощник выключен в настройках", "", "");
+            ui.postDelayed(this::finish, 1200);
+            return;
+        }
         busy = true;
         closing = false;
+        lastAnswer = "";
         TvTools.left = false;
         TvTools.launcher = intent -> {
             try {
@@ -105,9 +113,12 @@ final class VoiceSession extends VoiceInteractionSession {
             }
         };
         duck(true);
-        speaker = live() ? null : new Speaker(context);
-        show(live() ? "Подключаюсь…" : "● Слушаю…", "", "");
-        new Thread(this::conversation).start();
+        boolean isLive = live();
+        speaker = isLive ? null : new Speaker(context);
+        show(isLive ? "Подключаюсь…" : "● Слушаю…", "", "");
+        Thread t = new Thread(this::conversation, "voice-conv");
+        convThread = t;
+        t.start();
     }
 
     private void conversation() {
@@ -120,12 +131,14 @@ final class VoiceSession extends VoiceInteractionSession {
             int empty = 0;
             while (!closing) {
                 byte[] pcm = listen(first ? 7000 : 9000);
+                if (closing) break;
                 if (pcm == null) {
                     if (first) show("", "Не расслышал, нажми микрофон ещё раз", "");
                     break;
                 }
                 show("Распознаю…", "", "");
                 String said = clean(Whisper.transcribe(Config.WHISPER_URL, pcm, RATE));
+                if (closing) break;
                 AppLog.w("voice: heard \"" + said + "\"");
                 if (said.isEmpty()) {
                     if (++empty >= 2) break;
@@ -141,57 +154,64 @@ final class VoiceSession extends VoiceInteractionSession {
                     break;
                 }
                 if (Brain.key().isEmpty()) {
-                    show("Ключ " + Brain.name() + " не задан (" + (Brain.openai() ? "openai_key" : "anthropic_key") + " в config.properties)",
+                    show("Ключ " + Brain.name() + " не задан (" + Brain.keyName() + " в config.properties)",
                             "«" + said + "»", "");
                     break;
                 }
                 answerTo(said);
-                if (TvTools.left) break;
+                if (closing || TvTools.left) break;
                 sleep(350);   // the room's echo of the last words
-                show("● Слушаю…", "«" + said + "»", answer.getText().toString());
+                if (!closing) show("● Слушаю…", "«" + said + "»", lastAnswer);
             }
         } catch (Exception e) {
-            AppLog.w("voice: " + e);
-            show("Ошибка", String.valueOf(e.getMessage()), "");
-            sleep(4000);
+            if (!closing) {
+                AppLog.w("voice: " + e);
+                show("Ошибка", String.valueOf(e.getMessage()), "");
+                sleep(4000);
+            }
         } finally {
+            convThread = null;
             if (speaker != null) {
-                speaker.finish();
+                if (!closing) speaker.finish();
                 speaker.release();
                 speaker = null;
             }
             busy = false;
-            ui.postDelayed(this::finish, 1200);
+            ui.postDelayed(this::finish, closing ? 100 : 1200);
         }
     }
 
-    private static boolean live() {
-        return Config.VOICE_MODE.equalsIgnoreCase("live") && !Config.OPENAI_KEY.isEmpty();
+    private boolean live() {
+        String mode = Prefs.voiceModeOnDisk(context);
+        return mode.equalsIgnoreCase("live") && (Gemini.enabled() || !Config.OPENAI_KEY.isEmpty());
     }
 
     private void talkLive() {
         try {
-            Live l = new Live(context, this::show);
+            LiveSession l = Gemini.enabled() ? new GeminiLive(context, this::show) : new Live(context, this::show);
             live = l;
             if (!closing) l.run();
         } catch (Exception e) {
-            Live.note(context, "live failed: " + e);
-            show("Ошибка", String.valueOf(e.getMessage()), "");
-            sleep(4000);
+            if (!closing) {
+                Live.note(context, "live failed: " + e);
+                show("Ошибка", String.valueOf(e.getMessage()), "");
+                sleep(4000);
+            }
         } finally {
             live = null;
+            convThread = null;
             if (speaker != null) {
                 speaker.release();
                 speaker = null;
             }
             busy = false;
-            ui.postDelayed(this::finish, 300);
+            ui.postDelayed(this::finish, closing ? 100 : 300);
         }
     }
 
-    /** In a live conversation, a walkie-talkie's button (Live.button); otherwise it ends the conversation. */
+    /** In a live conversation, a walkie-talkie's button (LiveSession.button); otherwise it ends the conversation. */
     private void micButton() {
-        Live l = live;
+        LiveSession l = live;
         if (l != null) l.button();
         else end();
     }
@@ -199,10 +219,14 @@ final class VoiceSession extends VoiceInteractionSession {
     private void end() {
         closing = true;
         endedAt = System.currentTimeMillis();
-        Live l = live;
+        LiveSession l = live;
         if (l != null) l.close();
         Speaker sp = speaker;
         if (sp != null) sp.stop();
+        Whisper.abort();
+        Brain.abort();
+        Thread t = convThread;
+        if (t != null) t.interrupt();
         show("", "", "До встречи!");
         ui.postDelayed(this::finish, 400);
     }
@@ -269,13 +293,17 @@ final class VoiceSession extends VoiceInteractionSession {
         short[] buf = new short[RATE / 20];
         try {
             r.startRecording();
-            long start = System.currentTimeMillis(), lastVoice = 0, firstVoice = 0;
+            long start = System.currentTimeMillis(), firstStart = start, lastVoice = 0, firstVoice = 0;
             double floor = 0;
             int blocks = 0;
             boolean spoke = false;
             while (!closing) {
                 int n = r.read(buf, 0, buf.length);
-                if (n <= 0) continue;
+                if (n < 0) break;
+                if (n == 0) {
+                    sleep(10);
+                    continue;
+                }
                 double e = 0;
                 for (int i = 0; i < n; i++) e += buf[i] * (double) buf[i];
                 double rms = Math.sqrt(e / n);
@@ -294,13 +322,12 @@ final class VoiceSession extends VoiceInteractionSession {
                     }
                 }
                 if (spoke && now - lastVoice > 700 && lastVoice - firstVoice > 250) break;
-                if (spoke && now - lastVoice > 700) {   // a click or a cough, not speech: start over
+                if (spoke && now - lastVoice > 700) {   // a click or a cough, not speech: reset audio buffer without resetting total timeout
                     spoke = false;
                     out.reset();
-                    start = now;
                 }
-                if (!spoke && now - start > waitForSpeech) return null;
-                if (now - start > 15000) break;
+                if (!spoke && now - firstStart > waitForSpeech) return null;
+                if (now - firstStart > 15000) break;
             }
         } finally {
             r.release();
@@ -310,6 +337,7 @@ final class VoiceSession extends VoiceInteractionSession {
     }
 
     private void show(String s, String h, String a) {
+        lastAnswer = a;
         ui.post(() -> {
             if (status == null) return;
             status.setText(s);
@@ -361,17 +389,24 @@ final class VoiceSession extends VoiceInteractionSession {
 
     @Override public void onDestroy() {
         duck(false);
+        TvTools.launcher = null;
         super.onDestroy();
     }
 
     @Override public void onHide() {
         super.onHide();
         duck(false);
+        TvTools.launcher = null;
         Live.note(context, "panel hidden");
         closing = true;
-        Live l = live;
+        LiveSession l = live;
         if (l != null) l.close();
         Speaker sp = speaker;
         if (sp != null) sp.stop();
+        Whisper.abort();
+        Brain.abort();
+        Thread t = convThread;
+        if (t != null) t.interrupt();
+        busy = false;
     }
 }

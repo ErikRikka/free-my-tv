@@ -31,7 +31,7 @@ fi
 prop() {
   local v
   v="$(grep -E "^[[:space:]]*$1[[:space:]]*=" config.properties | tail -1 | cut -d= -f2- || true)"
-  v="$(printf '%s' "$v" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | tr -d '"\\')"
+  v="$(printf '%s' "$v" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | tr -d '"\\\r')"
   printf '%s' "${v:-$2}"
 }
 number() {
@@ -69,8 +69,14 @@ final class Config {
     static final String SPOTIFY_REFRESH_TOKEN = "$(prop spotify_refresh_token '')";
     static final String KINOPUB_REFRESH_TOKEN = "$(prop kinopub_refresh_token '')";
     static final String WHISPER_URL = "$(prop whisper_url '')";
-    static final String ASSISTANT_PROVIDER = "$(prop assistant_provider 'anthropic')";
+    static final String ASSISTANT_PROVIDER = "$(prop assistant_provider 'gemini')";
     static final String ANTHROPIC_KEY = "$(prop anthropic_key '')";
+    static final String GEMINI_KEY = "$(prop gemini_key '')";
+    static final String GEMINI_MODEL = "$(prop gemini_model 'gemini-4-hydrogen')";
+    static final String GEMINI_LIVE_MODEL = "$(prop gemini_live_model 'gemini-3.8-live')";
+    static final String GEMINI_TTS_MODEL = "$(prop gemini_tts_model 'gemini-3.8-flash-lite-tts')";
+    static final String GEMINI_VOICE = "$(prop gemini_voice 'Kore')";
+    static final String GEMINI_NEWS_VOICE = "$(prop gemini_news_voice 'Charon')";
     static final String OPENAI_KEY = "$(prop openai_key '')";
     static final String OPENAI_MODEL = "$(prop openai_model 'gpt-4o')";
     static final String NEWS_MODEL = "$(prop news_model 'gpt-5.4-mini')";
@@ -81,7 +87,7 @@ final class Config {
     static final String VOICE_MODE = "$(prop voice_mode 'live')";
     static final String OPENAI_REALTIME_MODEL = "$(prop openai_realtime_model 'gpt-realtime-2.1')";
     static final String OPENAI_REALTIME_VOICE = "$(prop openai_realtime_voice 'marin')";
-    static final double OPENAI_VOICE_SPEED = $(prop openai_voice_speed 1.2);
+    static final double OPENAI_VOICE_SPEED = $(number openai_voice_speed 1.2);
     static final boolean DEBUG_WEBVIEW = $( [ "$(prop debug_webview false)" = true ] && echo true || echo false );
     static final String ASSISTANT_MODEL = "$(prop assistant_model 'claude-sonnet-5-5')";
     static final String YOUTUBE_CLIENT_ID = "$(prop youtube_client_id '')";
@@ -140,7 +146,7 @@ esac
 "$JAVAC" -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ:$BT/core-lambda-stubs.jar" -classpath "$AJ" \
   -encoding UTF-8 -d out/classes $(find app/src out/gen -name '*.java')
 "$BT/d8" --release --min-api 28 --lib "$AJ" --output out $(find out/classes -name '*.class')
-(cd out && zip -qj base.apk classes.dex)
+(cd out && zip -qj base.apk classes*.dex)
 "$BT/zipalign" -f -p 4 out/base.apk out/aligned.apk
 
 # --- Sign with your own key (created once; updates need the same key, so keep freemytv.keystore)

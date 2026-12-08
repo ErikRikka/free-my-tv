@@ -30,7 +30,7 @@ final class Prefs {
 
     /** Bumped by every change: screens compare it to know when to redraw. */
     static volatile int version;
-
+    private static final Object VERSION_LOCK = new Object();
     private static Context app;
 
     static void init(Context c) {
@@ -43,14 +43,20 @@ final class Prefs {
         return app.getSharedPreferences("settings", Context.MODE_PRIVATE);
     }
 
+    private static void bump() {
+        synchronized (VERSION_LOCK) {
+            version++;
+        }
+    }
+
     private static void put(String key, String value) {
         sp().edit().putString(key, value).apply();
-        version++;
+        bump();
     }
 
     private static void put(String key, boolean value) {
         sp().edit().putBoolean(key, value).apply();
-        version++;
+        bump();
     }
 
     // MARK: - Liked picks
@@ -91,7 +97,7 @@ final class Prefs {
         return v.startsWith("F") ? "F" : v.startsWith("C") ? "C" : "auto";
     }
 
-    static void setTemperature(String v) { put("temperature", v); }
+    static void setTemperature(String v) { put("temperature", v); writeShared(); }
 
     /** "auto" (dark from sunset to sunrise), "light" or "dark". */
     static String theme() {
@@ -109,15 +115,79 @@ final class Prefs {
 
     static void setCity(String name, String latitude, String longitude) {
         sp().edit().putString("city", name).putString("latitude", latitude).putString("longitude", longitude).apply();
-        version++;
+        bump();
     }
 
     // MARK: - Widgets and coins
 
     static boolean weather() { return sp().getBoolean("weather", true); }
     static boolean evening() { return sp().getBoolean("evening", true); }
+    static boolean news() { return sp().getBoolean("news", true); }
+    static boolean fireplace() { return sp().getBoolean("fireplace", true); }
+    /** "live", "turns", or "off". */
+    static String voiceMode() {
+        String def = Config.VOICE_MODE.trim().toLowerCase(Locale.ROOT);
+        String v = (app == null ? def : sp().getString("voice_mode", def)).trim().toLowerCase(Locale.ROOT);
+        return v.equals("turns") || v.equals("off") ? v : "live";
+    }
     static void setWeather(boolean on) { put("weather", on); }
     static void setEvening(boolean on) { put("evening", on); }
+    static void setNews(boolean on) { put("news", on); writeShared(); }
+    static void setFireplace(boolean on) { put("fireplace", on); }
+    static void setVoiceMode(String mode) { put("voice_mode", mode); writeShared(); }
+
+    /** Cross-process readers for `main` process (VoiceService / TvTools). */
+    static boolean newsOnDisk(Context c) {
+        return readShared(c).optBoolean("news", true);
+    }
+
+    static String voiceModeOnDisk(Context c) {
+        String def = Config.VOICE_MODE.trim().toLowerCase(Locale.ROOT);
+        String v = readShared(c).optString("voice_mode", def).trim().toLowerCase(Locale.ROOT);
+        return v.equals("turns") || v.equals("off") ? v : "live";
+    }
+
+    static String temperatureOnDisk(Context c) {
+        String v = readShared(c).optString("temperature", Config.TEMPERATURE).trim().toUpperCase(Locale.ROOT);
+        return v.startsWith("F") ? "F" : v.startsWith("C") ? "C" : "auto";
+    }
+
+    private static File sharedFile(Context c) {
+        return new File(c.getFilesDir(), "shared-prefs.json");
+    }
+
+    private static org.json.JSONObject readShared(Context c) {
+        File f = sharedFile(c.getApplicationContext());
+        if (!f.exists()) return new org.json.JSONObject();
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+            return new org.json.JSONObject(new String(b, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return new org.json.JSONObject();
+        }
+    }
+
+    private static void writeShared() {
+        if (app == null) return;
+        try {
+            String json = new org.json.JSONObject()
+                    .put("news", news())
+                    .put("voice_mode", voiceMode())
+                    .put("temperature", temperature())
+                    .toString();
+            File f = sharedFile(app);
+            File tmp = new File(f.getPath() + "." + android.os.Process.myPid() + ".tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(json.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            if (!tmp.renameTo(f)) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        } catch (Exception ignored) {
+        }
+    }
 
     static boolean quotes() { return sp().getBoolean("quotes", Config.SHOW_CRYPTO); }
     static void setQuotes(boolean on) { put("quotes", on); }
@@ -190,7 +260,10 @@ final class Prefs {
             tmp.delete();
             return false;
         }
-        return tmp.renameTo(keysFile());
+        if (tmp.renameTo(keysFile())) return true;
+        //noinspection ResultOfMethodCallIgnored
+        tmp.delete();
+        return false;
     }
 
     /** Choices saved before they moved to the file (in SharedPreferences) are copied there once. */
@@ -232,8 +305,8 @@ final class Prefs {
     }
 
     static void setKeyApp(int keyCode, String pkg) {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder("#").append(System.nanoTime()).append('\n');
         for (int key : KEYS) sb.append(key).append('=').append(key == keyCode ? pkg : keyApp(key)).append('\n');
-        if (writeKeys(sb.toString())) version++;
+        if (writeKeys(sb.toString())) bump();
     }
 }

@@ -23,30 +23,26 @@ import android.graphics.Shader;
  */
 final class Backdrop {
     static final int W = 1920, H = 1080, FW = 192, FH = 108, GW = 480, GH = 270;
-    /** The cards at their focused size (1.05×): the wide one and the two tall ones. */
-    static final int WIDE_W = 1092, WIDE_H = 464, TALL_W = 336, TALL_H = 464;
     final Bitmap image;
     final int[] frost;      // heavily blurred (frosted glass, bottom drawer)
     final int[] glass;      // lightly blurred (Liquid Glass: the photo shows through the glass)
-    final Bitmap wide, tall;            // the photo on the cards
     final int[] light, lightGlass;      // by day: the frosted and glass versions, lightened
-    final Bitmap lightImage;            // by day: the background (the lightened frosted version, scaled up on screen)
+    final Bitmap lightImage;            // by day: the background (when no full image)
     final int[] nightFrost, nightGlass; // at night: frosted (the bottom drawer's frosted glass) and glass, darkened
-    final Bitmap nightImage;            // at night: the background (the darkened frosted version)
+    final Bitmap nightImage;            // at night: the background (when no full image)
 
-    private Backdrop(Bitmap image, int[] frost, int[] glass, Bitmap wide, Bitmap tall, int[] light, int[] lightGlass,
+    private Backdrop(Bitmap image, int[] frost, int[] glass, int[] light, int[] lightGlass,
                      int[] night, int[] nightGlass) {
         this.image = image;
         this.frost = frost;
         this.glass = glass;
-        this.wide = wide;
-        this.tall = tall;
         this.light = light;
         this.lightGlass = lightGlass;
         this.nightFrost = night;
         this.nightGlass = nightGlass;
-        lightImage = light == null ? null : Bitmap.createBitmap(light, FW, FH, Bitmap.Config.ARGB_8888);
-        nightImage = night == null ? null : Bitmap.createBitmap(night, FW, FH, Bitmap.Config.ARGB_8888);
+        // forLight always sets `image != null`, so `lightImage`/`nightImage` are never drawn when `image` is present.
+        lightImage = image != null || light == null ? null : Bitmap.createBitmap(light, FW, FH, Bitmap.Config.ARGB_8888);
+        nightImage = image != null || night == null ? null : Bitmap.createBitmap(night, FW, FH, Bitmap.Config.ARGB_8888);
     }
 
     static Backdrop make(Bitmap src, boolean forLight) {
@@ -87,8 +83,8 @@ final class Backdrop {
             c.drawRect(0, H * 0.6f, W, H, scrim);
             int[] frost = reduce(out, FW, FH, 3, 3);
             int[] glass = reduce(out, GW, GH, 2, 2);
-            if (!forLight) return new Backdrop(gpu(out), frost, glass, null, null, null, null, null, null);
-            return new Backdrop(gpu(out), frost, null, null, null, darken(frost.clone(), 0.14f), darken(glass.clone(), 0.08f),
+            if (!forLight) return new Backdrop(gpu(out), frost, glass, null, null, null, null);
+            return new Backdrop(gpu(out), frost, null, darken(frost.clone(), 0.14f), darken(glass.clone(), 0.08f),
                     darken(frost.clone(), 0.55f), darken(glass, 0.45f));
         }
         src.recycle();
@@ -101,12 +97,12 @@ final class Backdrop {
             int[] lightGlass = darken(glass.clone(), 0.08f);
             int[] night = darken(frost.clone(), 0.55f);
             int[] nightGlass = darken(glass, 0.45f);
-            return new Backdrop(gpu(out), frost, null, null, null, light, lightGlass, night, nightGlass);
+            return new Backdrop(gpu(out), frost, null, light, lightGlass, night, nightGlass);
         }
         scrims(c, out);
         int[] frost = reduce(out, FW, FH, 3, 3);
         int[] glass = reduce(out, GW, GH, 2, 2);
-        return new Backdrop(gpu(out), frost, glass, null, null, null, null, null, null);
+        return new Backdrop(gpu(out), frost, glass, null, null, null, null);
     }
 
     private static void scrims(Canvas c, Bitmap out) {
@@ -181,22 +177,6 @@ final class Backdrop {
         return new Bitmap[] {out, frost};
     }
 
-    /** The center of the photo at the card's aspect ratio, filtered down (halving while possible) to the exact size. */
-    private static Bitmap card(Bitmap full, int w, int h) {
-        float ratio = (float) w / h;
-        int cw = Math.min(full.getWidth(), Math.round(full.getHeight() * ratio));
-        int ch = Math.min(full.getHeight(), Math.round(cw / ratio));
-        Bitmap b = Bitmap.createBitmap(full, (full.getWidth() - cw) / 2, (full.getHeight() - ch) / 2, cw, ch);
-        while (b.getWidth() / 2 >= w) {
-            Bitmap half = Bitmap.createScaledBitmap(b, b.getWidth() / 2, b.getHeight() / 2, true);
-            if (b != full) b.recycle();
-            b = half;
-        }
-        Bitmap out = Bitmap.createScaledBitmap(b, w, h, true);
-        if (b != full && b != out) b.recycle();
-        return gpu(out);
-    }
-
     /** Copies it to GPU memory (cheap to draw; the process doesn't keep the pixels). */
     static Bitmap gpu(Bitmap b) {
         Bitmap g = b.copy(Bitmap.Config.HARDWARE, false);
@@ -213,17 +193,6 @@ final class Backdrop {
             int r = Math.round(((p >> 16) & 255) * keep + base);
             int g = Math.round(((p >> 8) & 255) * keep + base);
             int b = Math.round((p & 255) * keep + base + 2 * amount);
-            px[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
-        }
-        return px;
-    }
-
-    private static int[] whiten(int[] px, float amount) {
-        for (int i = 0; i < px.length; i++) {
-            int p = px[i];
-            int r = Math.round(((p >> 16) & 255) * (1 - amount) + 255 * amount);
-            int g = Math.round(((p >> 8) & 255) * (1 - amount) + 255 * amount);
-            int b = Math.round((p & 255) * (1 - amount) + 255 * amount);
             px[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
         }
         return px;

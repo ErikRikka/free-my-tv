@@ -33,9 +33,10 @@ final class Symbols {
             if (CACHE.containsKey(name)) return CACHE.get(name);
             Bitmap b = null;
             try (InputStream in = c.getAssets().open("symbols/" + name + ".png")) {
-                b = BitmapFactory.decodeStream(in);
-                if (b != null) {
-                    b = b.extractAlpha();
+                Bitmap raw = BitmapFactory.decodeStream(in);
+                if (raw != null) {
+                    b = raw.extractAlpha();
+                    raw.recycle();
                     b.setHasMipMap(true);
                 }
             } catch (IOException ignored) {
@@ -78,7 +79,8 @@ final class Symbols {
         synchronized (ICONS) {
             if (!ICONS.containsKey(name)) {
                 int id = c.getResources().getIdentifier("ic_" + name, "drawable", c.getPackageName());
-                ICONS.put(name, id == 0 ? null : c.getDrawable(id).mutate());
+                android.graphics.drawable.Drawable raw = id == 0 ? null : c.getDrawable(id);
+                ICONS.put(name, raw == null ? null : raw.mutate());
             }
             d = ICONS.get(name);
         }
@@ -87,10 +89,12 @@ final class Symbols {
             // Bounds and tint set only when they change: setTint each frame allocates a new tint filter.
             int base = Math.max(1, Math.round(size));
             if (d.getBounds().width() != base) d.setBounds(0, 0, base, base);
-            Integer last = TINTS.get(d);
-            if (last == null || last != color) {
-                d.setTint(color);
-                TINTS.put(d, color);
+            synchronized (TINTS) {
+                Integer last = TINTS.get(d);
+                if (last == null || last != color) {
+                    d.setTint(color);
+                    TINTS.put(d, color);
+                }
             }
             int save = canvas.save();
             canvas.translate(cx - base / 2f, cy - base / 2f);

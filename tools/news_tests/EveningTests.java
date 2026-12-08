@@ -50,6 +50,17 @@ final class EveningTests {
             check("A \"quoted\" {brace}".equals(l.get(0).title), "title " + l.get(0).title);
             check("line\nnext".equals(l.get(0).why), "why " + l.get(0).why);
         });
+        run("parsesPastAStrayBrace", () -> {
+            List<EveningPicks.Item> l = EveningPicks.parse("Sure { here:\n{\"picks\":[{\"title\":\"X\"}]}");
+            check(l.size() == 1 && "X".equals(l.get(0).title), "one item after a stray {, got " + l.size());
+            check(EveningPicks.parse("{ oops {\"picks\":[{\"title\":\"Y\"}]} and { more").size() == 1, "stray braces both sides");
+        });
+        run("daysAgoByCalendarDate", () -> {
+            check(EveningPicks.daysAgo(msk(4, 15, 30), msk(4, 23, 59), MSK) == 0, "same day");
+            check(EveningPicks.daysAgo(msk(3, 23, 50), msk(4, 0, 10), MSK) == 1, "after midnight: yesterday");
+            check(EveningPicks.daysAgo(msk(1, 16, 0), msk(4, 10, 0), MSK) == 3, "three days");
+            check(EveningPicks.daysAgo(0, msk(4, 10, 0), MSK) < 0, "never built");
+        });
         run("dropsAlreadySuggested", () -> {
             long now = msk(2, 16, 0);
             Map<String, Long> history = new HashMap<>();
@@ -59,6 +70,20 @@ final class EveningTests {
             List<EveningPicks.Item> in = Arrays.asList(item("Елки", null), item("Old", null), item("Seen!", null), item("New", null));
             List<EveningPicks.Item> out = EveningPicks.fresh(in, history, watched, now);
             check(out.size() == 2 && "Old".equals(out.get(0).title) && "New".equals(out.get(1).title), "kept " + titles(out));
+        });
+        run("dropsOriginalTitleMatch", () -> {
+            long now = msk(2, 16, 0);
+            Map<String, Long> history = new HashMap<>();
+            history.put(EveningPicks.key("Past Hit"), now - 5 * DAY);
+            Set<String> watched = new HashSet<>(Arrays.asList(EveningPicks.key("Seen")));
+            EveningPicks.Item byWatchedOrig = item("Русское название", null);
+            byWatchedOrig.original = "Seen";
+            EveningPicks.Item byHistoryOrig = item("Другое название", null);
+            byHistoryOrig.original = "Past Hit";
+            EveningPicks.Item keep = item("Fresh Title", null);
+            keep.original = "Fresh Original";
+            List<EveningPicks.Item> out = EveningPicks.fresh(Arrays.asList(byWatchedOrig, byHistoryOrig, keep), history, watched, now);
+            check(out.size() == 1 && "Fresh Title".equals(out.get(0).title), "kept " + titles(out));
         });
         run("keepsOnlyResolved", () -> {
             List<EveningPicks.Item> in = Arrays.asList(item("a", "x"), item("b", null), item("c", "x"), item("d", null), item("e", "x"));
@@ -91,6 +116,7 @@ final class EveningTests {
             check(!EveningPicks.due(today, msk(3, 1, 0), MSK), "after midnight, before 15:00");
             check(EveningPicks.due(today, msk(3, 15, 0), MSK), "next day at 15:00");
             check(EveningPicks.due(0, msk(2, 15, 30), MSK), "never built");
+            check(!EveningPicks.due(msk(3, 16, 0), msk(2, 16, 0), MSK), "clock rollback");
         });
     }
 

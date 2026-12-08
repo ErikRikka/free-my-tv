@@ -20,6 +20,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -30,7 +32,7 @@ import javax.net.ssl.SSLSocketFactory;
  * A live conversation, as in ChatGPT's voice mode: your voice streams to OpenAI's Realtime API and its voice streams back,
  * it notices when you start talking and stops to listen, and it acts on the TV through TvTools. Runs until close().
  */
-final class Live {
+final class Live implements LiveSession {
     /** What the panel shows. */
     interface Screen {
         void show(String status, String heard, String answer);
@@ -42,6 +44,7 @@ final class Live {
     private final Context context;
     private final Screen screen;
     private final BlockingQueue<byte[]> audio = new LinkedBlockingQueue<>();
+    private final ExecutorService sender = Executors.newSingleThreadExecutor();
     private volatile boolean closed, interrupted, leaving, saidBye, micAsleep, micOff, responding;
     private volatile long lastSpoke;   // when its voice was last heard: the mic stays shut a moment after, for the room's echo
     private volatile long playUntil, lastHeard = System.currentTimeMillis();
@@ -62,7 +65,7 @@ final class Live {
     }
 
     /** Talks until close(), a goodbye, an app opened, or 3 quiet minutes. */
-    void run() throws Exception {
+    @Override public void run() throws Exception {
         log("live start, " + Config.OPENAI_REALTIME_MODEL);
         Thread player = null, mic = null;
         try {
@@ -87,10 +90,12 @@ final class Live {
             if (!closed) throw e;   // closed by us: the socket's read just stops
         } finally {   // (from the start: a failure while setting up still closes the socket and stops what started)
             close();
-            audio.add(FLUSH);
             if (mic != null) mic.join(1500);
             if (player != null) player.join(3000);
-            if (track != null && (player == null || !player.isAlive())) track.release();
+            if (track != null && (player == null || !player.isAlive())) {
+                try { track.release(); } catch (RuntimeException ignored) {}
+            }
+            sender.shutdownNow();
             log("live tokens: in audio " + tokens[0] + ", in text " + tokens[1] + " (cached " + tokens[2] + "), out audio "
                     + tokens[3] + ", out text " + tokens[4]);
             save();
@@ -101,16 +106,32 @@ final class Live {
      * The mic button, as on a walkie-talkie (the TV's own mic hears its speakers, so the mic is shut while it talks):
      * while it speaks, it stops and listens; otherwise the mic goes off (it hears nothing of the room) or on again.
      */
-    void button() {
+    @Override public void button() {
         try {
             if (micAsleep) {
                 wake();
             } else if (speaking() || !audio.isEmpty() || responding) {
                 log("live mic button: cut it off, listening");
-                cut();
-                if (responding) send(new JSONObject().put("type", "response.cancel"));
+                final String item = answerItem;
+                final long heardFrom = answerHeardFrom;
+                final boolean wasSpeaking = speaking();
+                final boolean wasResponding = responding;
+                interrupted = true;
+                audio.clear();
+                audio.add(FLUSH);
+                lastSpoke = 0;
+                responding = false;
                 micOff = false;
+                lastHeard = System.currentTimeMillis();
                 screen.show("● Слушаю…", "", "");
+                sendAsync(() -> {
+                    if (wasSpeaking && item != null && heardFrom > 0) {
+                        log("live interrupted while speaking");
+                        send(new JSONObject().put("type", "conversation.item.truncate").put("item_id", item)
+                                .put("content_index", 0).put("audio_end_ms", Math.max(0, System.currentTimeMillis() - heardFrom)));
+                    }
+                    if (wasResponding) send(new JSONObject().put("type", "response.cancel"));
+                });
             } else if (micOff) {
                 micOff = false;
                 lastHeard = System.currentTimeMillis();
@@ -118,12 +139,29 @@ final class Live {
                 screen.show("● Слушаю…", "", "");
             } else {
                 micOff = true;
-                send(new JSONObject().put("type", "input_audio_buffer.clear"));   // half a sentence isn't answered
+                lastHeard = System.currentTimeMillis();
                 log("live mic off");
                 screen.show("Микрофон выключен", "", "Нажми кнопку микрофона, чтобы говорить");
+                sendAsync(() -> send(new JSONObject().put("type", "input_audio_buffer.clear")));   // half a sentence isn't answered
             }
         } catch (Exception e) {
             log("live mic button " + e);
+        }
+    }
+
+    private interface WsTask { void run() throws Exception; }
+
+    private void sendAsync(WsTask task) {
+        if (closed || sender.isShutdown()) return;
+        try {
+            sender.execute(() -> {
+                try {
+                    if (!closed) task.run();
+                } catch (Exception e) {
+                    log("live sendAsync " + e);
+                }
+            });
+        } catch (Exception ignored) {
         }
     }
 
@@ -140,8 +178,15 @@ final class Live {
         lastSpoke = 0;
     }
 
-    void close() {
+    @Override public void close() {
         closed = true;
+        interrupted = true;
+        audio.clear();
+        audio.add(FLUSH);
+        synchronized (micLock) {
+            micAsleep = false;
+            micLock.notifyAll();
+        }
         SSLSocket s = socket;
         if (s != null) {
             try {
@@ -151,7 +196,7 @@ final class Live {
         }
     }
 
-    boolean leftForApp() {
+    @Override public boolean leftForApp() {
         return leaving;
     }
 
@@ -320,7 +365,7 @@ final class Live {
     /** Waits until what was said has been heard (the panel then closes). */
     private void drain() {
         long until = System.currentTimeMillis() + 15000;
-        while (System.currentTimeMillis() < until && (!audio.isEmpty() || speaking())) sleep(50);
+        while (!closed && System.currentTimeMillis() < until && (!audio.isEmpty() || speaking())) sleep(50);
     }
 
     /** Whether the TV is still saying something: by the clock, since a track's position stalls on some TVs. */
@@ -364,9 +409,8 @@ final class Live {
                                 .put("title", new JSONObject().put("type", "string"))
                                 .put("summary", new JSONObject().put("type", "string"))
                                 .put("new_facts", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string"))));
-                JSONObject req = new JSONObject().put("model", "gpt-5.4-mini").put("store", true)
+                JSONObject req = new JSONObject().put("model", Config.NEWS_MODEL).put("store", false)
                         .put("reasoning", new JSONObject().put("effort", "none"))
-                        .put("metadata", new JSONObject().put("app", "free-my-tv").put("kind", "voice"))
                         .put("instructions", "Это запись голосового разговора с помощником на телевизоре. Верни: title, название "
                                 + "в 3-6 слов; summary, одно короткое предложение о чём говорили (для памяти помощника); new_facts, "
                                 + "новые долговременные факты о собеседнике и его близких (имя, вкусы, привычки, планы, просьбы на "
@@ -383,30 +427,33 @@ final class Live {
                 c.setDoOutput(true);
                 c.setRequestProperty("Authorization", "Bearer " + Config.OPENAI_KEY);
                 c.setRequestProperty("content-type", "application/json");
-                try (OutputStream o = c.getOutputStream()) {
-                    o.write(req.toString().getBytes(StandardCharsets.UTF_8));
-                }
-                int code = c.getResponseCode();
-                log("conversation saved to OpenAI Logs: HTTP " + code + ", " + said.length() + " lines");
-                if (code == 200) {
-                    ByteArrayOutputStream body = new ByteArrayOutputStream();
-                    try (InputStream in = c.getInputStream()) {
-                        byte[] buf = new byte[8192];
-                        for (int n; (n = in.read(buf)) > 0; ) body.write(buf, 0, n);
+                try {
+                    try (OutputStream o = c.getOutputStream()) {
+                        o.write(req.toString().getBytes(StandardCharsets.UTF_8));
                     }
-                    JSONArray output = new JSONObject(body.toString("UTF-8")).getJSONArray("output");
-                    for (int i = 0; i < output.length(); i++) {
-                        JSONArray content = output.getJSONObject(i).optJSONArray("content");
-                        for (int j = 0; content != null && j < content.length(); j++) {
-                            String text = content.getJSONObject(j).optString("text");
-                            if (!text.startsWith("{")) continue;
-                            JSONObject memo = new JSONObject(text);
-                            Memory.afterConversation(context, memo.optString("summary"), memo.optJSONArray("new_facts"));
-                            log("memory: " + memo.optString("summary") + " | new facts " + memo.optJSONArray("new_facts"));
+                    int code = c.getResponseCode();
+                    log("conversation summarized: HTTP " + code + ", " + said.length() + " lines");
+                    if (code == 200) {
+                        ByteArrayOutputStream body = new ByteArrayOutputStream();
+                        try (InputStream in = c.getInputStream()) {
+                            byte[] buf = new byte[8192];
+                            for (int n; (n = in.read(buf)) > 0; ) body.write(buf, 0, n);
+                        }
+                        JSONArray output = new JSONObject(body.toString("UTF-8")).getJSONArray("output");
+                        for (int i = 0; i < output.length(); i++) {
+                            JSONArray content = output.getJSONObject(i).optJSONArray("content");
+                            for (int j = 0; content != null && j < content.length(); j++) {
+                                String text = content.getJSONObject(j).optString("text");
+                                if (!text.startsWith("{")) continue;
+                                JSONObject memo = new JSONObject(text);
+                                Memory.afterConversation(context, memo.optString("summary"), memo.optJSONArray("new_facts"));
+                                log("memory: " + memo.optString("summary") + " | new facts " + memo.optJSONArray("new_facts"));
+                            }
                         }
                     }
+                } finally {
+                    c.disconnect();
                 }
-                c.disconnect();
             } catch (Exception e) {
                 log("conversation not saved: " + e);
             }
@@ -467,6 +514,7 @@ final class Live {
 
     /** Streams the mic until the conversation ends (false) or the remote stops sending sound (true: open it again). */
     private boolean record() {
+        echoCancel = false;
         int size = Math.max(AudioRecord.getMinBufferSize(MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 8192);
         AudioRecord r = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, MIC_RATE, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT, size * 2);
@@ -488,28 +536,38 @@ final class Live {
             double loudest = 0;
             while (!closed) {
                 int n = r.read(in, 0, in.length);
-                if (n <= 0) continue;
+                if (n < 0) {
+                    log("live mic read error " + n);
+                    return false;
+                }
+                if (n == 0) {
+                    sleep(10);
+                    continue;
+                }
                 int frames = upsample(in, n, up);
                 int peak = 0;
                 for (int i = 0; i < n; i++) peak = Math.max(peak, Math.abs(in[i]));
                 loudest = Math.max(loudest, peak);
                 long now = System.currentTimeMillis();
-                if (peak > 60 || usb != null) lastSound = now;   // a room is never this quiet: the remote has switched its mic off
+                if (peak > 60 || usb != null || micOff) lastSound = now;   // a room is never this quiet: the remote has switched its mic off
                 else if (now - lastSound > 3000) return true;
-                if (System.currentTimeMillis() - levelAt > 2000) {   // to tell a silent mic from a quiet room
-                    log("live mic level " + (int) loudest);
+                if (now - levelAt > 2000) {   // to tell a silent mic from a quiet room
+                    log("live mic level " + (int) loudest + (micOff ? " (muted)" : ""));
                     loudest = 0;
-                    levelAt = System.currentTimeMillis();
+                    levelAt = now;
                 }
                 // Shut while it speaks and a moment after (the room's echo), unless the TV cancels its own echo; and while
                 // you've switched it off with the button.
                 if (!interrupted && (speaking() || !audio.isEmpty())) lastSpoke = now;
-                boolean deaf = micOff || !echoCancel && now - lastSpoke < 400;
                 ping();
-                send(new JSONObject().put("type", "input_audio_buffer.append")
-                        .put("audio", Base64.encodeToString(deaf ? quiet : up, 0, frames * 2, Base64.NO_WRAP)));
-                if (!speaking() && audio.isEmpty() && !micOff && System.currentTimeMillis() - lastHeard > 180_000) {
-                    log("live, 3 quiet minutes");
+                boolean deaf = micOff || !echoCancel && now - lastSpoke < 400;
+                if (!micOff) {
+                    send(new JSONObject().put("type", "input_audio_buffer.append")
+                            .put("audio", Base64.encodeToString(deaf ? quiet : up, 0, frames * 2, Base64.NO_WRAP)));
+                }
+                long idleLimit = micOff ? 300_000 : 180_000;
+                if (!speaking() && audio.isEmpty() && now - lastHeard > idleLimit) {
+                    log("live, idle timeout");
                     close();
                 }
             }
@@ -550,6 +608,11 @@ final class Live {
         try {
             playLoop(head);
         } catch (IllegalStateException e) {   // the track was released as the conversation ended
+        } finally {
+            AudioTrack t = track;
+            if (t != null) {
+                try { t.release(); } catch (RuntimeException ignored) {}
+            }
         }
     }
 

@@ -21,7 +21,7 @@ import android.graphics.Shader;
 final class Scene {
     final Shaders.Palette palette = new Shaders.Palette();
     private RuntimeShader aurora, glass, liquid;
-    private final Frost frost = new Frost();
+    private final Frost frost;
     private final Paint auroraPaint = new Paint();
     private final Paint glassPaint = new Paint();
     private final Paint liquidPaint = new Paint();
@@ -44,13 +44,16 @@ final class Scene {
 
     Scene(boolean withGlass) {
         this.withGlass = withGlass;
+        this.frost = withGlass ? new Frost() : null;
         try {
             aurora = new RuntimeShader(Shaders.AURORA);
-            glass = new RuntimeShader(Shaders.GLASS);
-            liquid = new RuntimeShader(Shaders.LIQUID);
             auroraPaint.setShader(aurora);
-            glassPaint.setShader(glass);
-            liquidPaint.setShader(liquid);
+            if (withGlass) {
+                glass = new RuntimeShader(Shaders.GLASS);
+                liquid = new RuntimeShader(Shaders.LIQUID);
+                glassPaint.setShader(glass);
+                liquidPaint.setShader(liquid);
+            }
         } catch (RuntimeException | LinkageError e) {   // Android 9 to 12: no AGSL, flat look instead
             AppLog.w("shader unavailable, using gradient: " + e.getMessage());
             aurora = null;

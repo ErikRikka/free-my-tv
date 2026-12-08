@@ -12,7 +12,7 @@ public class Screensaver extends DreamService {
 
     @Override public void onAttachedToWindow() {
         super.onAttachedToWindow();
-        Watchdog.install(this);
+        if (!(this instanceof ScreensaverAlone)) Watchdog.install(this);
         Ui.init(this);
         setInteractive(false);
         setFullscreen(true);

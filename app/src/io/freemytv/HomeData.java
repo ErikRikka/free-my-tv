@@ -43,7 +43,13 @@ final class HomeData {
     }
 
     private static String weatherUrl() {
-        return "https://api.open-meteo.com/v1/forecast?latitude=" + Prefs.latitude() + "&longitude=" + Prefs.longitude() + WEATHER_QUERY;
+        try {
+            return "https://api.open-meteo.com/v1/forecast?latitude=" + URLEncoder.encode(Prefs.latitude().trim(), "UTF-8")
+                    + "&longitude=" + URLEncoder.encode(Prefs.longitude().trim(), "UTF-8") + WEATHER_QUERY;
+        } catch (Exception e) {
+            return "https://api.open-meteo.com/v1/forecast?latitude=" + Prefs.latitude().trim()
+                    + "&longitude=" + Prefs.longitude().trim() + WEATHER_QUERY;
+        }
     }
     private static final long PRICES_EVERY = 5 * 60_000L, WEATHER_EVERY = 30 * 60_000L;
     interface Listener { void onData(); }
@@ -58,14 +64,15 @@ final class HomeData {
 
     /** Indexes in COINS of the coins the user has on (and that Binance lists in this currency). */
     static int[] active() {
+        int ver = Prefs.version;
         int[] a = activeCoins;
-        if (a != null && activeVersion == Prefs.version) return a;
+        if (a != null && activeVersion == ver) return a;
         int n = 0;
         int[] tmp = new int[COINS.length];
         for (int i = 0; i < COINS.length; i++) if (Prefs.coin(i) && (i < 3 || CURRENCY.equals("BRL"))) tmp[n++] = i;
         a = java.util.Arrays.copyOf(tmp, n);
         activeCoins = a;
-        activeVersion = Prefs.version;
+        activeVersion = ver;
         return a;
     }
 
@@ -84,6 +91,7 @@ final class HomeData {
     private static String pricesUrl() {
         StringBuilder symbols = new StringBuilder();
         int[] coins = active();
+        if (coins.length == 0) return null;
         for (int i = 0; i < coins.length; i++) symbols.append(i == 0 ? "" : ",").append("%22").append(COINS[coins[i]]).append(QUOTE).append("%22");
         return "https://api.binance.com/api/v3/ticker/24hr?type=MINI&symbols=%5B" + symbols + "%5D";
     }
@@ -109,12 +117,13 @@ final class HomeData {
         return instance;
     }
 
-    final double[] prices = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+    volatile double[] prices = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
     /** 24 h change (%), in the same order. */
-    final double[] changes = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+    volatile double[] changes = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
     volatile long pricesAt, weatherAt;
     volatile Weather weather = new Weather();
 
+    private final Context appContext;
     private final SharedPreferences cache;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -123,12 +132,13 @@ final class HomeData {
     private volatile long pricesFailedAt, weatherFailedAt;
 
     private HomeData(Context c) {
+        appContext = c.getApplicationContext();
         cache = c.getSharedPreferences("homedata", Context.MODE_PRIVATE);
         try {
             if (Prefs.quotes()) {
                 String p = cache.getString("prices", null);
-                if (p != null) parsePrices(p);
-                pricesAt = cache.getLong("pricesAt", 0);
+                long savedAt = cache.getLong("pricesAt", 0);
+                if (p != null && parsePrices(p)) pricesAt = savedAt;
             }
             String w = cache.getString("weather", null);
             // The cached forecast is for the city it was fetched for; another city means fetch again.
@@ -139,6 +149,35 @@ final class HomeData {
         } catch (Exception ignored) {}
     }
 
+    /** Cross-process weather snapshot for `main` process (TvTools). */
+    static Weather weatherFromDisk(Context c) {
+        java.io.File f = new java.io.File(c.getApplicationContext().getFilesDir(), "weather.json");
+        if (f.exists()) {
+            try {
+                String raw = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+                return parseWeather(raw);
+            } catch (Exception ignored) {
+            }
+        }
+        return get(c).weather;
+    }
+
+    private void saveWeatherFile(String body) {
+        java.io.File f = new java.io.File(appContext.getFilesDir(), "weather.json");
+        java.io.File tmp = new java.io.File(f.getPath() + "." + android.os.Process.myPid() + ".tmp");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+            out.write(body.getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();
+            if (!tmp.renameTo(f)) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        } catch (Exception ignored) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+    }
+
     void addListener(Listener l) { if (!listeners.contains(l)) listeners.add(l); }
     void removeListener(Listener l) { listeners.remove(l); }
 
@@ -147,21 +186,27 @@ final class HomeData {
         long now = System.currentTimeMillis();
         // A negative age (the TV's clock went back) counts as stale: otherwise the data would freeze.
         if (!fetchingPrices && coinCount() > 0 && (now - pricesAt > PRICES_EVERY || now < pricesAt) && !failedRecently(pricesFailedAt, now)) {
-            fetchingPrices = true;
-            io.execute(() -> {
-                try {
-                    String body = get(pricesUrl());
-                    parsePrices(body);
-                    pricesAt = System.currentTimeMillis();
-                    cache.edit().putString("prices", body).putLong("pricesAt", pricesAt).apply();
-                    notifyListeners();
-                } catch (Exception e) {
-                    pricesFailedAt = System.currentTimeMillis();
-                    AppLog.w("prices: " + e.getMessage());
-                } finally {
-                    fetchingPrices = false;
-                }
-            });
+            final String url = pricesUrl();
+            if (url != null) {
+                fetchingPrices = true;
+                io.execute(() -> {
+                    try {
+                        String body = get(url);
+                        if (parsePrices(body)) {
+                            pricesAt = System.currentTimeMillis();
+                            cache.edit().putString("prices", body).putLong("pricesAt", pricesAt).apply();
+                        } else {
+                            pricesAt = 0;
+                        }
+                        notifyListeners();
+                    } catch (Exception e) {
+                        pricesFailedAt = System.currentTimeMillis();
+                        AppLog.w("prices: " + e.getMessage());
+                    } finally {
+                        fetchingPrices = false;
+                    }
+                });
+            }
         }
         if (!fetchingWeather && (now - weatherAt > WEATHER_EVERY || now < weatherAt) && !failedRecently(weatherFailedAt, now)) {
             fetchingWeather = true;
@@ -171,6 +216,7 @@ final class HomeData {
                     weather = parseWeather(body);
                     weatherAt = System.currentTimeMillis();
                     cache.edit().putString("weather", body).putLong("weatherAt", weatherAt).putString("weatherPlace", weatherPlace()).apply();
+                    saveWeatherFile(body);
                     notifyListeners();
                 } catch (Exception e) {
                     weatherFailedAt = System.currentTimeMillis();
@@ -190,10 +236,12 @@ final class HomeData {
         main.post(() -> { for (Listener l : new ArrayList<>(listeners)) l.onData(); });
     }
 
-    private void parsePrices(String body) throws Exception {
+    private boolean parsePrices(String body) throws Exception {
         JSONArray list = new JSONArray(body);
         String quote = QUOTE;
         int found = 0;
+        double[] nextPrices = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+        double[] nextChanges = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
         for (int i = 0; i < list.length(); i++) {
             JSONObject o = list.getJSONObject(i);
             String symbol = o.getString("symbol");
@@ -202,16 +250,22 @@ final class HomeData {
                 found++;
                 double last = Double.parseDouble(o.optString("lastPrice", o.optString("price", "NaN")));
                 double open = Double.parseDouble(o.optString("openPrice", "NaN"));
-                prices[k] = last;
-                changes[k] = open > 0 ? (last - open) / open * 100 : Double.NaN;
+                nextPrices[k] = last;
+                nextChanges[k] = open > 0 ? (last - open) / open * 100 : Double.NaN;
             }
         }
-        if (found == 0) pricesAt = 0;   // cached in another currency (config changed): fetch again
+        if (found > 0) {
+            prices = nextPrices;
+            changes = nextChanges;
+            return true;
+        }
+        return false;
     }
 
     private static Weather parseWeather(String body) throws Exception {
         JSONObject o = new JSONObject(body);
-        TimeZone zone = TimeZone.getTimeZone(o.optString("timezone", TimeZone.getDefault().getID()));
+        String tzId = o.optString("timezone", "");
+        TimeZone zone = tzId.isEmpty() ? TimeZone.getDefault() : TimeZone.getTimeZone(tzId);
         Weather w = new Weather();
         JSONObject current = o.getJSONObject("current");
         w.temp = current.getDouble("temperature_2m");
@@ -250,7 +304,9 @@ final class HomeData {
     private static long localTime(String iso, TimeZone zone) throws ParseException {
         SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US);
         f.setTimeZone(zone);
-        return f.parse(iso).getTime();
+        java.util.Date parsed = f.parse(iso);
+        if (parsed == null) throw new ParseException("bad date: " + iso, 0);
+        return parsed.getTime();
     }
 
     static List<String[]> findCity(String name) throws Exception {
@@ -285,7 +341,7 @@ final class HomeData {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buffer = new byte[8192];
                 int n;
-                while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+                while (out.size() < 2 * 1024 * 1024 && (n = in.read(buffer)) > 0) out.write(buffer, 0, n);
                 return out.toString(StandardCharsets.UTF_8.name());
             }
         } finally {
@@ -304,7 +360,7 @@ final class HomeData {
         long t = Shaders.timeOfDay(now, 0);
         long rise = Shaders.timeOfDay(weather.sunrise, 6 * 60 * 60_000L);
         long set = Shaders.timeOfDay(weather.sunset, 18 * 60 * 60_000L);
-        return t < rise || t >= set;
+        return rise <= set ? (t < rise || t >= set) : (t < rise && t >= set);
     }
 
     // MARK: - Formatting

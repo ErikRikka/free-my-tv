@@ -25,8 +25,10 @@ final class Glyphs {
     static void coin(Context context, Canvas c, String coin, float cx, float cy, float cap, int color) {
         Bitmap b = bitmap(context, coin, frame(cap));
         if (b == null) return;
-        PAINT.setColor(color);
-        c.drawBitmap(b, Math.round(cx - b.getWidth() / 2f), Math.round(cy - b.getHeight() / 2f), PAINT);
+        synchronized (PAINT) {
+            PAINT.setColor(color);
+            c.drawBitmap(b, Math.round(cx - b.getWidth() / 2f), Math.round(cy - b.getHeight() / 2f), PAINT);
+        }
     }
 
     /** Width the symbol takes up (for laying out the line). */
@@ -50,7 +52,10 @@ final class Glyphs {
                 Bitmap full = Bitmap.createBitmap(frame, frame, Bitmap.Config.ARGB_8888);
                 d.setBounds(0, 0, frame, frame);
                 d.draw(new Canvas(full));
-                b = trimSides(full).extractAlpha();
+                Bitmap trimmed = trimSides(full);
+                if (trimmed != full) full.recycle();
+                b = trimmed.extractAlpha();
+                trimmed.recycle();
             }
             BITMAPS.put(key, b);
             return b;

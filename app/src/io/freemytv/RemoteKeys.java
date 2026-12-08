@@ -50,7 +50,13 @@ final class RemoteKeys {
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
             Intent intent = launchIntent(c.getPackageManager(), pkg);
             AppLog.w("remote key " + e.getKeyCode() + " -> " + pkg + (intent == null ? " (not installed)" : ""));
-            if (intent != null) c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (intent != null) {
+                try {
+                    c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (Exception ex) {
+                    AppLog.w("remote key " + e.getKeyCode() + " -> " + pkg + " failed: " + ex.getMessage());
+                }
+            }
         }
         return true;
     }

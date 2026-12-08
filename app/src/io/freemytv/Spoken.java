@@ -68,7 +68,7 @@ final class Spoken extends AccessibilityNodeProvider {
         host.removeCallbacks(settled);
         host.postDelayed(settled, 600);
         int f = source.focused();
-        String t = f < 0 ? "" : source.text(f);
+        String t = safeText(f);
         if (f == lastFocused && t.equals(lastText)) return;
         lastFocused = f;
         lastText = t;
@@ -96,7 +96,7 @@ final class Spoken extends AccessibilityNodeProvider {
             for (int item : ids) if (source.bounds(item, bounds)) info.addChild(host, item);
             return info;
         }
-        String text = source.text(id);
+        String text = safeText(id);
         if (text.isEmpty() || !source.bounds(id, bounds)) return null;
         boolean clickable = source.clickable(id), focused = id == source.focused();
         AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(host, id);
@@ -152,6 +152,18 @@ final class Spoken extends AccessibilityNodeProvider {
         }
     }
 
+    private String safeText(int id) {
+        if (id < 0) return "";
+        String t = source.text(id);
+        return t == null ? "" : t;
+    }
+
+    @Override public AccessibilityNodeInfo findFocus(int focus) {
+        int id = focus == AccessibilityNodeInfo.FOCUS_INPUT ? source.focused()
+                : focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY ? accessibilityFocused : -1;
+        return id >= 0 ? createAccessibilityNodeInfo(id) : null;
+    }
+
     /** Moves the view's focus to where TalkBack is, without telling TalkBack back (it's already there). */
     private void follow(int id) {
         following = true;
@@ -161,7 +173,7 @@ final class Spoken extends AccessibilityNodeProvider {
             following = false;
         }
         lastFocused = source.focused();
-        lastText = lastFocused < 0 ? "" : source.text(lastFocused);
+        lastText = safeText(lastFocused);
     }
 
     private void send(int id, int type) {
@@ -174,9 +186,9 @@ final class Spoken extends AccessibilityNodeProvider {
         } else {
             e.setSource(host, id);
             e.setPackageName(host.getContext().getPackageName());
-            e.setClassName(Button.class.getName());
+            e.setClassName(source.clickable(id) ? Button.class.getName() : TextView.class.getName());
             e.setEnabled(true);
-            e.getText().add(source.text(id));
+            e.getText().add(safeText(id));
         }
         parent.requestSendAccessibilityEvent(host, e);
     }

@@ -60,7 +60,7 @@ final class HomeApps {
     /** The TV's own picture menu, and the sleep timer (the home screen handles that one). */
     static final int PICTURE = 8, SLEEP = 9;
     /** Image size of each card (16:9; on screen it shows up to ~330 px wide). */
-    static final int TILE_W = 768, TILE_H = 432;
+    static final int TILE_W = 384, TILE_H = 216;
 
     static final class Item {
         int kind;
@@ -164,17 +164,23 @@ final class HomeApps {
 
     /** The shelf's packages in order: the user's list (Settings > Shelf), or the built-in one. */
     static List<String> shelfPackages(Context c) {
+        int savedVer = Prefs.version;
         List<String> custom = Prefs.shelf();
         if (custom != null && Prefs.addOnce("reels", custom, ReelsActivity.SHELF_ID, "com.google.android.youtube.tv", true)) {
             custom = Prefs.shelf();
+            Prefs.version = savedVer;   // called from LOADER: don't trigger HomeActivity.recreate()
         }
         if (custom != null && Prefs.addOnce("news", custom, News.SHELF_ID, "com.redshieldvpn.app", News.get(c).enabled())) {
             custom = Prefs.shelf();
+            Prefs.version = savedVer;
         }
         if (custom != null) return custom;
         List<String> out = new ArrayList<>();
         PackageManager pm = c.getPackageManager();
-        for (String[] d : SHELF) if (out.size() < MAX_SHELF && launchIntent(pm, d[2]) != null) out.add(d[2]);
+        for (String[] d : SHELF) {
+            if (News.SHELF_ID.equals(d[2]) && !News.get(c).enabled()) continue;
+            if (out.size() < MAX_SHELF && launchIntent(pm, d[2]) != null) out.add(d[2]);
+        }
         return out;
     }
 
@@ -183,7 +189,11 @@ final class HomeApps {
         PackageManager pm = c.getPackageManager();
         List<String[]> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        for (String[] d : SHELF) if (launchIntent(pm, d[2]) != null && seen.add(d[2])) out.add(new String[] {d[2], d[1]});
+        boolean newsOn = News.get(c).enabled();
+        for (String[] d : SHELF) {
+            if (News.SHELF_ID.equals(d[2]) && !newsOn) continue;
+            if (launchIntent(pm, d[2]) != null && seen.add(d[2])) out.add(new String[] {d[2], d[1]});
+        }
         List<String[]> more = new ArrayList<>();
         Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
         for (ResolveInfo ri : pm.queryIntentActivities(query, 0)) {
@@ -334,13 +344,14 @@ final class HomeApps {
         return "hdmi";
     }
 
+    static synchronized void trimTiles() {
+        TILES.clear();
+    }
+
     /** Installed, enabled TV apps that are not on the home screen (the TV's Settings is among them), plus our own. */
     static List<Item> others(Context c) {
         PackageManager pm = c.getPackageManager();
-        Set<String> skip = new HashSet<>();
-        // A built-in app is skipped only while it is on the shelf: one the person took off must still be listed here.
-        List<String> onShelf = shelfPackages(c);
-        for (String[] d : SHELF) if (onShelf.contains(d[2])) skip.add(d[2]);
+        Set<String> skip = new HashSet<>(shelfPackages(c));
         skip.addAll(java.util.Arrays.asList(LIVE_TV_APPS));
         skip.add(c.getPackageName());
         skip.addAll(HIDDEN);

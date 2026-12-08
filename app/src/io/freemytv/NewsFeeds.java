@@ -142,8 +142,19 @@ final class NewsFeeds {
             if (when.isEmpty()) when = field(b, "updated");
             if (when.isEmpty()) when = field(b, "published");
             it.at = date(when.trim());
-            Matcher media = Pattern.compile("<(?:media:content|media:thumbnail|enclosure)[^>]+url=[\"']([^\"']+)").matcher(b);
-            if (media.find()) it.image = unescape(media.group(1));
+            Matcher media = Pattern.compile("<(media:content|media:thumbnail|enclosure)([^>]+)>").matcher(b);
+            while (media.find()) {
+                String tagName = media.group(1), attrs = media.group(2);
+                Matcher u = Pattern.compile("url=[\"']([^\"']+)").matcher(attrs);
+                if (!u.find()) continue;
+                String url = unescape(u.group(1));
+                if (!imageAllowed(url)) continue;
+                if ("enclosure".equals(tagName)
+                        && !attrs.matches("(?is).*type=[\"']image/[^\"']+.*")
+                        && !url.matches("(?i).*\\.(jpe?g|png|webp)(\\?.*)?$")) continue;
+                it.image = url;
+                break;
+            }
             String html = field(b, "description");
             if (html.isEmpty()) html = field(b, "summary");
             finish(it, html, b, out);
@@ -161,10 +172,31 @@ final class NewsFeeds {
     }
 
     private static final Pattern TG_BLOCK = Pattern.compile("tgme_widget_message_wrap(.*?)(?=tgme_widget_message_wrap|\\z)", Pattern.DOTALL);
-    private static final Pattern TG_TEXT = Pattern.compile("tgme_widget_message_text[^>]*>(.*?)</div>", Pattern.DOTALL);
+    private static final Pattern TG_TEXT_START = Pattern.compile("<div[^>]*tgme_widget_message_text[^>]*>", Pattern.DOTALL);
     private static final Pattern TG_POST = Pattern.compile("data-post=\"([^\"]+)\"");
     private static final Pattern TG_TIME = Pattern.compile("<time[^>]*datetime=\"([^\"]+)\"");
+    private static final Pattern TG_PHOTO_WRAP = Pattern.compile("tgme_widget_message_photo_wrap[^>]*background-image:url\\('([^']+)'\\)");
     private static final Pattern TG_PHOTO = Pattern.compile("background-image:url\\('([^']+)'\\)");
+
+    private static String tgText(String blk) {
+        Matcher m = TG_TEXT_START.matcher(blk);
+        if (!m.find()) return null;
+        int start = m.end(), depth = 1, i = start;
+        while (i < blk.length() && depth > 0) {
+            int nextOpen = blk.indexOf("<div", i);
+            int nextClose = blk.indexOf("</div>", i);
+            if (nextClose < 0) return blk.substring(start);
+            if (nextOpen >= 0 && nextOpen < nextClose) {
+                depth++;
+                i = nextOpen + 4;
+            } else {
+                depth--;
+                if (depth == 0) return blk.substring(start, nextClose);
+                i = nextClose + 6;
+            }
+        }
+        return blk.substring(start);
+    }
 
     /** A channel's web page (t.me/s/channel), its posts oldest first as on the page; text-less posts are skipped. */
     static List<Item> parseTelegram(String html, String channel) {
@@ -178,24 +210,34 @@ final class NewsFeeds {
         Matcher b = TG_BLOCK.matcher(html);
         while (b.find()) {
             String blk = b.group(1);
-            Matcher tx = TG_TEXT.matcher(blk);
-            boolean said = tx.find();
+            String rawText = tgText(blk);
+            boolean said = rawText != null;
             if (!said && !pictures) continue;
             if (pictures && blk.contains("tgme_widget_message_video")) continue;   // a video's still is no meme
             Item it = new Item();
             it.source = channel;
-            it.text = said ? plain(tx.group(1).replaceAll("(?i)<br\\s*/?>", " ")) : "";
+            it.text = said ? plain(rawText.replaceAll("(?i)<br\\s*/?>", " ")) : "";
             it.title = it.text.length() > 140 ? it.text.substring(0, 140) : it.text;
             Matcher p = TG_POST.matcher(blk);
             it.link = p.find() ? "https://t.me/" + p.group(1) : "";
             Matcher t = TG_TIME.matcher(blk);
             if (t.find()) it.at = date(t.group(1));
-            Matcher ph = TG_PHOTO.matcher(blk);
-            while (ph.find()) {
-                String u = ph.group(1).startsWith("//") ? "https:" + ph.group(1) : ph.group(1);
+            Matcher pw = TG_PHOTO_WRAP.matcher(blk);
+            while (pw.find()) {
+                String u = pw.group(1).startsWith("//") ? "https:" + pw.group(1) : pw.group(1);
                 if (imageAllowed(u)) {
                     it.image = u;
                     break;
+                }
+            }
+            if (it.image == null) {
+                Matcher ph = TG_PHOTO.matcher(blk);
+                while (ph.find()) {
+                    String u = ph.group(1).startsWith("//") ? "https:" + ph.group(1) : ph.group(1);
+                    if (imageAllowed(u)) {
+                        it.image = u;
+                        break;
+                    }
                 }
             }
             it.id = id(it.link.isEmpty() ? channel + it.text : it.link);
@@ -321,6 +363,7 @@ final class NewsFeeds {
             int cp;
             try {
                 cp = Integer.parseInt(m.group(2), m.group(1).isEmpty() ? 10 : 16);
+                if (cp < 0 || cp > Character.MAX_CODE_POINT) cp = '?';
             } catch (NumberFormatException e) {
                 cp = '?';
             }
@@ -331,8 +374,9 @@ final class NewsFeeds {
                 .replace("&gt;", ">").replace("&nbsp;", " ").replace("&amp;", "&");
     }
 
-    private static final String[] DATES = {"EEE, d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss zzz", "d MMM yyyy HH:mm:ss Z",
-            "yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssX"};
+    private static final String[] DATES = {"EEE, d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm Z",
+            "d MMM yyyy HH:mm:ss Z", "yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssX",
+            "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss"};
 
     /** RFC 822 (RSS) or ISO 8601 (Atom, Telegram); 0 when unreadable. */
     static long date(String s) {

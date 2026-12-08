@@ -52,8 +52,13 @@ final class Watchdog {
         list.add(now);
         StringBuilder sb = new StringBuilder();
         for (long at : list) sb.append(at).append('\n');
-        try (FileOutputStream out = new FileOutputStream(file(c))) {
+        File f = file(c), tmp = new File(f.getPath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        if (!tmp.renameTo(f)) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
         }
         return list.size();
     }

@@ -24,7 +24,6 @@ final class Spanish {
             case "Couldn't open ": return "No se pudo abrir ";
             case " of ": return " de ";
             case "← → to move · OK to drop · Back to cancel": return "← → para mover · OK para soltar · Atrás para cancelar";
-            case ", tab ": return ", pestaña ";
             case " of 3": return " de 3";
             case "Dollar": return "Dólar";
             case "Series": return "Serie";
@@ -102,6 +101,12 @@ final class Spanish {
             case "No city with that name.": return "Ninguna ciudad con ese nombre.";
             case "Couldn't search now: ": return "No se pudo buscar ahora: ";
             case "Quotes widget": return "Widget de cotizaciones";
+            case "Fireplace": return "Chimenea";
+            case "Voice assistant": return "Asistente de voz";
+            case "Live": return "En vivo";
+            case "Turns": return "Por turnos";
+            case "No apps found.": return "No se encontraron apps.";
+            case "Shelf is full": return "El estante está lleno";
             case "On": return "Activado";
             case "Off": return "Desactivado";
             case "Shelf": return "Estante";
@@ -121,6 +126,25 @@ final class Spanish {
             case "YouTube, Prime Video and Google Play: the TV itself controls those buttons.": return "YouTube, Prime Video y Google Play: el propio TV controla esos botones.";
             case "These are the TCL remote's buttons: on this TV, the buttons work as they always did.": return "Estos son los botones del control de TCL: en este TV, los botones funcionan como siempre.";
             case "Picture": return "Imagen";
+            case "Here's what's new.": return "Esto es lo nuevo.";
+            case "And finally:": return "Y para terminar:";
+            case "More on that:": return "Más sobre esto:";
+            case "Next:": return "Siguiente:";
+            case "Now, %s.": return "Ahora, %s.";
+            case "Photo: ": return "Foto: ";
+            case "Nothing more to add": return "Nada más que añadir";
+            case "Reading aloud · ⏯ stop": return "Leyendo en voz alta · ⏯ parar";
+            case "OK — details": return "OK — detalles";
+            case "talked about": return "se comenta";
+            case "useful for the trip": return "útil para el viaje";
+            case "Nothing new yet": return "Nada nuevo todavía";
+            case "You've read everything": return "Ya leíste todo";
+            case "Next update around %s": return "Próxima actualización hacia las %s";
+            case "More like this": return "Más como esto";
+            case "Less of this": return "Menos de esto";
+            case "Couldn't load details": return "No se pudieron cargar los detalles";
+            case "News": return "Noticias";
+            case "Read": return "Leer";
             case "Refresh": return "Actualizar";
             case "Refreshing…": return "Actualizando…";
             case "Looking for news…": return "Buscando noticias…";
@@ -130,7 +154,10 @@ final class Spanish {
             case "New stories: ": return "Noticias nuevas: ";
             case "Tonight": return "Para esta noche";
             case "picked today at ": return "elegido hoy a las ";
+            case "picked yesterday at ": return "elegido ayer a las ";
+            case "picked on ": return "elegido el ";
             case "Cringe for tonight": return "Cringe para esta noche";
+            case "All %d tips": return "Los %d consejos";
             case "All %d tips  ›": return "Los %d consejos  ›";
             case "tip only": return "solo consejo";
             case "Only a tip: look for ": return "Solo un consejo: busca ";
@@ -139,7 +166,10 @@ final class Spanish {
             case "Watched": return "Visto";
             case "Watched. Here's another one.": return "Visto. Aquí va otro.";
             case "◀ ▶ stories": return "◀ ▶ noticias";
-            case "▲ like  ▼ dislike": return "▲ me gusta  ▼ no me gusta";
+            case "▲ like": return "▲ me gusta";
+            case "▲ unlike": return "▲ quitar me gusta";
+            case "▼ dislike": return "▼ no me gusta";
+            case "▼ undo dislike": return "▼ deshacer";
             case "⏯ listen": return "⏯ escuchar";
             case "⏯ stop": return "⏯ parar";
             case "Like taken back": return "Me gusta retirado";
@@ -148,12 +178,9 @@ final class Spanish {
             case "Tomorrow": return "Mañana";
             case "Popular": return "Popular";
             case "Trending": return "Tendencias";
-            case "For you": return "Para ti";
             case "Bookmarked": return "Guardado";
             case "New": return "Nuevo";
             case "just now": return "ahora mismo";
-            case "New episodes: ": return "Episodios nuevos: ";
-            case "Continue watching": return "Seguir viendo";
             case " on ": return " en ";
             case "Sleep timer off": return "Temporizador apagado";
             case "Sleep timer off.": return "Temporizador apagado.";
@@ -179,6 +206,10 @@ final class Spanish {
                 }
                 if (english.endsWith(" min ago")) return "hace " + english.substring(0, english.length() - 4);
                 if (english.endsWith(" h ago")) return "hace " + english.substring(0, english.length() - 4);
+                if (english.endsWith(" d ago")) {
+                    String n = english.substring(0, english.length() - 6);
+                    return "hace " + n + ("1".equals(n) ? " día" : " días");
+                }
                 if (english.endsWith(" days ago")) return "hace " + english.substring(0, english.length() - 9) + " días";
                 return english;
         }

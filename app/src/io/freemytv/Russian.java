@@ -25,13 +25,9 @@ final class Russian {
             case "Next:": return "Дальше.";
             case "Now, %s.": return "Теперь — %s.";
             case "Photo: ": return "Фото: ";
-            case "◀ stop": return "◀ стоп";
-            case "◀ listen": return "◀ слушать";
             case "Nothing more to add": return "Больше подробностей нет";
-            case "Reading aloud · ◀ stop": return "Читаю вслух · ◀ стоп";
-            case "▲▼ next stories": return "▲▼ другие новости";
+            case "Reading aloud · ⏯ stop": return "Читаю вслух · ⏯ стоп";
             case "OK — details": return "ОК — подробнее";
-            case "▶ more like this": return "▶ больше такого";
             case "talked about": return "обсуждают";
             case "useful for the trip": return "важно для поездки";
             case "Nothing new yet": return "Пока ничего нового";
@@ -47,6 +43,7 @@ final class Russian {
             case "Check the internet connection.": return "Проверьте подключение к интернету.";
             case "The VPN is off: Instagram may not open without it.": return "VPN выключен: без него Instagram может не открыться.";
             case "OK  try again     ·     Back  home": return "ОК  ещё раз     ·     Назад  на главный";
+            case "Couldn't load video": return "Не получилось загрузить видео";
             case "Couldn't save: are you signed in?": return "Не получилось сохранить: вы вошли в аккаунт?";
             case "Up / Down": return "Вверх / Вниз";
             case "Next or previous reel": return "Следующий или прошлый ролик";
@@ -89,7 +86,10 @@ final class Russian {
             case "New stories: ": return "Новых новостей: ";
             case "Tonight": return "На вечер";
             case "picked today at ": return "собрано сегодня в ";
+            case "picked yesterday at ": return "собрано вчера в ";
+            case "picked on ": return "собрано ";
             case "Cringe for tonight": return "Кринж на вечер";
+            case "All %d tips": return "Все советы (%d)";
             case "All %d tips  ›": return "Все советы (%d)  ›";
             case "tip only": return "только совет";
             case "Only a tip: look for ": return "Это только совет, поищите ";
@@ -98,7 +98,10 @@ final class Russian {
             case "Watched": return "Смотрел";
             case "Watched. Here's another one.": return "Отмечено. Вот следующий.";
             case "◀ ▶ stories": return "◀ ▶ новости";
-            case "▲ like  ▼ dislike": return "▲ нравится  ▼ не нравится";
+            case "▲ like": return "▲ нравится";
+            case "▲ unlike": return "▲ убрать лайк";
+            case "▼ dislike": return "▼ не нравится";
+            case "▼ undo dislike": return "▼ убрать дизлайк";
             case "⏯ listen": return "⏯ слушать";
             case "⏯ stop": return "⏯ стоп";
             case "Like taken back": return "Лайк снят";
@@ -107,12 +110,9 @@ final class Russian {
             case "Tomorrow": return "Завтра";
             case "Popular": return "Популярное";
             case "Trending": return "В тренде";
-            case "For you": return "Для вас";
             case "Bookmarked": return "В закладках";
             case "New": return "Новинка";
             case "just now": return "только что";
-            case "New episodes: ": return "Новых серий: ";
-            case "Continue watching": return "Продолжить просмотр";
             case " on ": return " в ";
             case "Sleep timer off": return "Таймер сна выкл.";
             case "Sleep timer off.": return "Таймер сна выключен.";
@@ -123,7 +123,6 @@ final class Russian {
             case "Liked: picks will start from it.": return "В любимом: подборки будут строиться от этого.";
             case "Removed from liked.": return "Убрано из любимого.";
             case " of ": return " из ";
-            case ", tab ": return ", вкладка ";
             case " of 3": return " из 3";
             case "Dollar": return "Доллар";
             case "Series": return "Сериал";
@@ -199,6 +198,12 @@ final class Russian {
             case "No city with that name.": return "Город с таким названием не найден.";
             case "Couldn't search now: ": return "Не удалось выполнить поиск: ";
             case "Quotes widget": return "Виджет котировок";
+            case "Fireplace": return "Камин";
+            case "Voice assistant": return "Голосовой помощник";
+            case "Live": return "В реальном времени";
+            case "Turns": return "По очереди";
+            case "No apps found.": return "Приложения не найдены.";
+            case "Shelf is full": return "Избранное заполнено";
             case "On": return "Вкл.";
             case "Off": return "Выкл.";
             case "Shelf": return "Избранные приложения";
@@ -232,8 +237,6 @@ final class Russian {
             case "Thunderstorms": return "Гроза";
             case "Rain": return "Дождь";
             case "On · ": return "В избранном · ";
-            case "OK adds or removes · ← → change the order": return "OK — добавить или убрать · ← → — изменить порядок";
-            case "Couldn't open TV Settings": return "Не удалось открыть настройки телевизора";
             case "THIS MORNING": return "ЭТИМ УТРОМ";
             case "THIS AFTERNOON": return "СЕГОДНЯ ДНЁМ";
             case "TONIGHT": return "СЕГОДНЯ ВЕЧЕРОМ";

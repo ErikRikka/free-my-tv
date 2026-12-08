@@ -104,11 +104,13 @@ final class Recs {
     private final Context context;
     private final SharedPreferences cache;
     private final SharedPreferences ratings;   // Kinopoisk ratings by IMDb id, and favorites' TMDB ids by title
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService netIo = Executors.newSingleThreadExecutor();
+    private final ExecutorService imgIo = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new ArrayList<>();
     private final Map<String, Backdrop> images = new LinkedHashMap<>();   // this hour's, built and ready to draw
     private final java.util.Set<String> pending = new java.util.HashSet<>();
+    private final Map<String, long[]> installedCache = new HashMap<>();    // pkg -> {0/1, checkedAtMs}
     private volatile List<Pick> picks = new ArrayList<>();
     private volatile int period = -1;
     private volatile long listAt;
@@ -153,11 +155,33 @@ final class Recs {
     }
 
     private void writeStatus() {
-        try (FileOutputStream out = new FileOutputStream(new File(context.getFilesDir(), "recs-status.json"))) {
-            out.write(new JSONObject().put("count", picks.size()).put("error", error).put("at", System.currentTimeMillis())
-                    .toString().getBytes(StandardCharsets.UTF_8));
+        try {
+            String json = new JSONObject().put("count", picks.size()).put("error", error).put("at", System.currentTimeMillis())
+                    .toString();
+            writeAtomic(new File(context.getFilesDir(), "recs-status.json"), json);
         } catch (Exception ignored) {
         }
+    }
+
+    private static void writeAtomic(File target, String content) throws IOException {
+        File tmp = new File(target.getPath() + "." + android.os.Process.myPid() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(content.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            throw e;
+        }
+        if (!tmp.renameTo(target)) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            throw new IOException("couldn't write " + target.getName());
+        }
+    }
+
+    private static String sanitizeError(Throwable t) {
+        String msg = t == null || t.getMessage() == null ? String.valueOf(t) : t.getMessage();
+        return msg.replaceAll("api_key=[^&\\s\"']+", "api_key=***");
     }
 
     String error() { return error; }
@@ -208,9 +232,11 @@ final class Recs {
         return (cut > 0 ? t.substring(0, cut) : t).trim();
     }
 
-    /** Name of the service the pick is on ("Netflix"), or empty. */
+    /** Name of the service the pick is on ("Netflix"), or fallback app key, never null. */
     static String serviceName(Pick p) {
-        return p == null || p.app == null ? "" : SERVICE_NAME.get(p.app);
+        if (p == null || p.app == null) return "";
+        String name = SERVICE_NAME.get(p.app);
+        return name != null ? name : p.app;
     }
 
     /** The pick's ready backdrop (or null: builds it in the background and notifies when it's ready). */
@@ -222,7 +248,7 @@ final class Recs {
             if (b != null) return b;
             if (!pending.add(key)) return null;
         }
-        io.execute(() -> {
+        imgIo.execute(() -> {
             try {
                 loadImage(p);
             } finally {
@@ -257,11 +283,13 @@ final class Recs {
         boolean missing = false;
         for (Pick pick : wanted()) missing |= !pick.detailed || !hasImage(pick);
         if (!stale && !missing) return;
-        keyStamp = stamp;
         fetching = true;
-        io.execute(() -> {
+        netIo.execute(() -> {
             try {
-                if (stale) fetchList(p);
+                if (stale) {
+                    fetchList(p);
+                    keyStamp = stamp;
+                }
                 // One failing title doesn't stop the others; whatever has no app on the TV is not downloaded.
                 int failures = 0, tried = 0;
                 String last = "";
@@ -272,7 +300,7 @@ final class Recs {
                         if (pick.pkg != null) download(pick);
                     } catch (Exception e) {
                         failures++;
-                        last = e.getMessage() == null ? e.toString() : e.getMessage();
+                        last = sanitizeError(e);
                     }
                 }
                 save();
@@ -280,7 +308,7 @@ final class Recs {
                 error = "";
                 failedAt = 0;
             } catch (Exception e) {
-                error = e.getMessage() == null ? e.toString() : e.getMessage();
+                error = sanitizeError(e);
                 failedAt = System.currentTimeMillis();
                 AppLog.w("recommendations: " + error);
             } finally {
@@ -334,7 +362,7 @@ final class Recs {
         for (Pick p : picks) if (!p.detailed || (p.pkg != null && !hasImage(p))) todo.add(p);
         if (todo.isEmpty()) return;
         fetching = true;
-        io.execute(() -> {
+        netIo.execute(() -> {
             int failures = 0;
             String last = "";
             try {
@@ -345,7 +373,7 @@ final class Recs {
                         if (p.pkg != null) download(p);
                     } catch (Exception e) {
                         failures++;
-                        last = e.getMessage() == null ? e.toString() : e.getMessage();
+                        last = sanitizeError(e);
                     }
                 }
                 save();
@@ -402,11 +430,14 @@ final class Recs {
         seeds.addAll(favorites());
         int used = 0;
         for (String seed : seeds) {
+            if (tasteMovies.size() >= 12 && tasteShows.size() >= 12) break;
             int colon = seed.indexOf(':');
             if (colon < 0) continue;
             String kind = seed.substring(0, colon);
             if (!kind.equals("movie") && !kind.equals("tv")) continue;   // a feed's pick has no TMDB page: not a seed
-            if (used++ >= 10) continue;
+            if (used++ >= 10) break;
+            List<Pick> bucket = kind.equals("movie") ? tasteMovies : tasteShows;
+            if (bucket.size() >= 12) continue;
             JSONArray similar;
             try {
                 similar = get("/" + kind + "/" + seed.substring(colon + 1) + "/recommendations?language=" + lang()).getJSONArray("results");
@@ -416,29 +447,34 @@ final class Recs {
             List<Pick> candidates = new ArrayList<>();
             for (int i = 0; i < similar.length() && candidates.size() < 10; i++) add(candidates, similar.getJSONObject(i), kind);
             for (Pick pick : candidates) {
+                if (bucket.size() >= 12) break;
                 if (seeds.contains(key(pick))) continue;
                 try {
                     fetchDetails(pick);
                 } catch (Exception e) {
                     continue;
                 }
-                if (pick.pkg != null) (kind.equals("movie") ? tasteMovies : tasteShows).add(pick);
+                if (pick.pkg != null) bucket.add(pick);
             }
         }
         // 1. Trending this week (TMDB goes by what people are watching and searching for right now), only what is
         //    on one of the TV's services: the details say where (and are then ready).
         List<Pick> hotMovies = new ArrayList<>(), hotShows = new ArrayList<>();
         for (String kind : new String[] {"movie", "tv"}) {
+            List<Pick> taste = kind.equals("movie") ? tasteMovies : tasteShows;
+            List<Pick> hotBucket = kind.equals("movie") ? hotMovies : hotShows;
+            if (taste.size() >= 14) continue;
             JSONArray hot = get("/trending/" + kind + "/week?language=" + lang()).getJSONArray("results");
             List<Pick> candidates = new ArrayList<>();
             for (int i = 0; i < hot.length() && i < 20; i++) add(candidates, hot.getJSONObject(i), kind);
             for (Pick pick : candidates) {
+                if (taste.size() + hotBucket.size() >= 14) break;
                 try {
                     fetchDetails(pick);
                 } catch (Exception e) {
                     continue;
                 }
-                if (pick.pkg != null) (kind.equals("movie") ? hotMovies : hotShows).add(pick);
+                if (pick.pkg != null) hotBucket.add(pick);
             }
         }
         // 2. Recent releases on the TV's services: movies from the past year and shows with a new episode in the
@@ -556,26 +592,51 @@ final class Recs {
         JSONObject ext = o.optJSONObject("external_ids");
         if (!imdb.startsWith("tt") && ext != null) imdb = ext.optString("imdb_id", "");
         String kpKey = Config.KINOPOISK_KEY.trim();
-        if (!kpKey.isEmpty() && imdb.startsWith("tt")) {
-            String saved = ratings.getString(imdb, null);
+        if (imdb.startsWith("tt")) {
+            String raw = ratings.getString("r2:" + imdb, null);
             long now = System.currentTimeMillis();
-            if ((saved == null || now - ratings.getLong(imdb + "@", 0) > 14 * 24 * 3600_000L) && now > kinopoiskQuietUntil) {
+            if (!kpKey.isEmpty() && (raw == null || now - ratings.getLong("r2:" + imdb + "@", 0) > 14 * 24 * 3600_000L)
+                    && now > kinopoiskQuietUntil) {
                 try {
-                    saved = kinopoisk(kpKey, imdb);
-                    ratings.edit().putString(imdb, saved).putLong(imdb + "@", now).apply();
+                    raw = kinopoiskRaw(kpKey, imdb);
+                    ratings.edit().putString("r2:" + imdb, raw).putLong("r2:" + imdb + "@", now).apply();
                 } catch (Exception e) {
-                    AppLog.w("kinopoisk: " + e.getMessage());
+                    AppLog.w("kinopoisk: " + sanitizeError(e));
                     // the free key's daily quota (402) or its rate limit (429): not asked again for an hour
                     if (String.valueOf(e.getMessage()).matches(".*HTTP (402|429).*")) kinopoiskQuietUntil = now + 3600_000L;
                 }
             }
-            if (saved != null && !saved.isEmpty()) return saved;
+            if (raw != null && !raw.isEmpty()) {
+                String formatted = formatRawRating(raw);
+                if (!formatted.isEmpty()) return formatted;
+            }
         }
         double v = o.optDouble("vote_average", 0);
         return v > 0 && o.optInt("vote_count") >= 20 ? "TMDB " + String.format(Locale.US, "%.1f", v) : "";
     }
 
-    private static String kinopoisk(String key, String imdb) throws IOException, org.json.JSONException {
+    private void saveRawRating(String imdb, double kp, double im) {
+        if (imdb == null || !imdb.startsWith("tt") || (kp <= 0 && im <= 0)) return;
+        String raw = String.format(Locale.US, "%.1f|%.1f", kp > 0 ? kp : 0.0, im > 0 ? im : 0.0);
+        ratings.edit().putString("r2:" + imdb, raw).putLong("r2:" + imdb + "@", System.currentTimeMillis()).apply();
+    }
+
+    private static String formatRawRating(String raw) {
+        String[] p = raw.split("\\|", 2);
+        if (p.length != 2) return "";
+        try {
+            double kp = Double.parseDouble(p[0]);
+            double im = Double.parseDouble(p[1]);
+            List<String> parts = new ArrayList<>();
+            if (kp > 0) parts.add((Ui.ru ? "КП " : "Kinopoisk ") + String.format(Locale.US, "%.1f", kp));
+            if (im > 0) parts.add("IMDb " + String.format(Locale.US, "%.1f", im));
+            return String.join(" · ", parts);
+        } catch (NumberFormatException ignored) {
+            return "";
+        }
+    }
+
+    private static String kinopoiskRaw(String key, String imdb) throws IOException, org.json.JSONException {
         HttpURLConnection c = (HttpURLConnection) new URL("https://kinopoiskapiunofficial.tech/api/v2.2/films?imdbId="
                 + URLEncoder.encode(imdb, "UTF-8")).openConnection();
         c.setConnectTimeout(8000);
@@ -585,14 +646,14 @@ final class Recs {
         try {
             int code = c.getResponseCode();
             if (code != 200) throw new IOException("HTTP " + code);
-            JSONArray items = new JSONObject(read(c.getInputStream())).optJSONArray("items");
-            if (items == null || items.length() == 0) return "";
-            JSONObject f = items.getJSONObject(0);
-            List<String> parts = new ArrayList<>();
-            double kp = f.optDouble("ratingKinopoisk"), im = f.optDouble("ratingImdb");
-            if (kp > 0) parts.add((Ui.ru ? "КП " : "Kinopoisk ") + String.format(Locale.US, "%.1f", kp));
-            if (im > 0) parts.add("IMDb " + String.format(Locale.US, "%.1f", im));
-            return String.join(" · ", parts);
+            try (InputStream in = c.getInputStream()) {
+                JSONArray items = new JSONObject(read(in)).optJSONArray("items");
+                if (items == null || items.length() == 0) return "";
+                JSONObject f = items.getJSONObject(0);
+                double kp = f.optDouble("ratingKinopoisk", 0), im = f.optDouble("ratingImdb", 0);
+                if (kp <= 0 && im <= 0) return "";
+                return String.format(Locale.US, "%.1f|%.1f", kp > 0 ? kp : 0.0, im > 0 ? im : 0.0);
+            }
         } finally {
             c.disconnect();
         }
@@ -696,7 +757,17 @@ final class Recs {
     }
 
     private boolean installed(String pkg) {
-        return HomeApps.launchIntent(context.getPackageManager(), pkg) != null;
+        if (pkg == null) return false;
+        long now = System.currentTimeMillis();
+        synchronized (installedCache) {
+            long[] cached = installedCache.get(pkg);
+            if (cached != null && now >= cached[1] && now - cached[1] < 60_000L) return cached[0] == 1L;
+        }
+        boolean ok = HomeApps.launchIntent(context.getPackageManager(), pkg) != null;
+        synchronized (installedCache) {
+            installedCache.put(pkg, new long[] {ok ? 1L : 0L, now});
+        }
+        return ok;
     }
 
     private long sourceStamp() {
@@ -722,7 +793,11 @@ final class Recs {
             int code = c.getResponseCode();
             if (code == 401) throw new IOException("TMDB rejected the key");
             if (code != 200) throw new IOException("TMDB returned HTTP " + code);
-            return new JSONObject(read(c.getInputStream()));
+            try (InputStream in = c.getInputStream()) {
+                return new JSONObject(read(in));
+            }
+        } catch (IOException e) {
+            throw new IOException(sanitizeError(e));
         } finally {
             c.disconnect();
         }
@@ -748,15 +823,24 @@ final class Recs {
             }
             return;
         }
-        File part = new File(f.getPath() + ".part");
+        File part = new File(f.getPath() + "." + android.os.Process.myPid() + ".part");
         HttpURLConnection c = (HttpURLConnection) new URL(p.backdrop.startsWith("http") ? p.backdrop : IMAGES + p.backdrop).openConnection();
         c.setRequestProperty("User-Agent", "FreeMyTV/1.0 (home screen backgrounds)");   // Wikimedia asks for one
         c.setConnectTimeout(8000);
         c.setReadTimeout(20000);
-        try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
-            byte[] buffer = new byte[16384];
-            int n;
-            while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
+                byte[] buffer = new byte[16384];
+                int n;
+                long written = 0;
+                while ((n = in.read(buffer)) > 0) {
+                    written += n;
+                    if (written > 8L * 1024 * 1024) throw new IOException("image too large");
+                    out.write(buffer, 0, n);
+                }
+            }
         } catch (IOException e) {
             //noinspection ResultOfMethodCallIgnored
             part.delete();
@@ -881,7 +965,9 @@ final class Recs {
     private final Map<String, List<Pick>> feeds = new HashMap<>();
     private final ExecutorService feedIo = Executors.newSingleThreadExecutor();
     private static final int FEEDS_VERSION = 14;
-    private volatile long feedsAt, feedsFailedAt;
+    private static final long FEED_EVERY = 30 * 60_000L;
+    private static final long FEED_FAIL_EVERY = 5 * 60_000L;
+    private volatile long kwAt, kwFail, ytAt, ytFail, kpAt, kpFail, natureFail;
     private volatile boolean fetchingFeeds, feedsOn;
 
     /**
@@ -892,16 +978,33 @@ final class Recs {
         if (feedsOn) return;
         feedsOn = true;
         try {
-            JSONObject saved = new JSONObject(cache.getString("feeds", "{}"));
+            File f = new File(context.getFilesDir(), "feeds.json");
+            String raw = null;
+            if (f.exists()) {
+                try (FileInputStream in = new FileInputStream(f)) {
+                    raw = read(in);
+                }
+            } else if (cache.contains("feeds")) {
+                raw = cache.getString("feeds", "{}");
+            }
+            JSONObject saved = new JSONObject(raw == null || raw.isEmpty() ? "{}" : raw);
             synchronized (feeds) {
                 for (java.util.Iterator<String> it = saved.keys(); it.hasNext(); ) {
                     String pkg = it.next();
                     feeds.put(pkg, parse(saved.getJSONArray(pkg)));
                 }
             }
+            if (!f.exists() && raw != null) {
+                writeAtomic(f, saved.toString());
+                cache.edit().remove("feeds").apply();
+            }
             // Saved with older texts (or another language): shown now, fetched again right away.
-            feedsAt = cache.getInt("feedsVersion", 0) == FEEDS_VERSION && Ui.language.equals(cache.getString("feedsLanguage", ""))
-                    ? cache.getLong("feedsAt", 0) : 0;
+            if (cache.getInt("feedsVersion", 0) == FEEDS_VERSION && Ui.language.equals(cache.getString("feedsLanguage", ""))) {
+                long legacy = cache.getLong("feedsAt", 0);
+                kwAt = cache.getLong("kwAt", legacy);
+                ytAt = cache.getLong("ytAt", legacy);
+                kpAt = cache.getLong("kpAt", legacy);
+            }
         } catch (Exception ignored) {
         }
     }
@@ -916,7 +1019,9 @@ final class Recs {
 
     /** A like changes what's similar: fetch the feeds again on the next refresh. */
     void feedsChanged() {
-        feedsAt = 0;
+        kwAt = 0;
+        ytAt = 0;
+        kpAt = 0;
         refreshFeeds();
     }
 
@@ -964,16 +1069,24 @@ final class Recs {
         });
     }
 
+    private static boolean dueFeed(long now, long at, long fail, long interval) {
+        if (fail != 0 && now >= fail && now - fail < FEED_FAIL_EVERY) return false;
+        return at == 0 || now < at || now - at >= interval;
+    }
+
     private void refreshFeeds() {
         long now = System.currentTimeMillis();
         if (feedsOn) refreshMemes(now);
         if (!feedsOn || fetchingFeeds) return;
-        if (now >= feedsAt && now - feedsAt < 30 * 60_000L) return;
-        if (feedsFailedAt != 0 && now >= feedsFailedAt && now - feedsFailedAt < 5 * 60_000L) return;
-        boolean kinowatch = !Config.KINOPUB_REFRESH_TOKEN.trim().isEmpty() && installed(KINOWATCH);
-        boolean kinopoisk = !Config.KINOPOISK_KEY.trim().isEmpty() && hasKey(context) && installed(KINOPOISK);
-        boolean youtube = youtubeConfigured() && installed(YOUTUBE);
-        boolean nature = !hasFeed(NATURE) || now - cache.getLong("photosAt", 0) > 24 * 3600_000L;
+        boolean kinowatch = !Config.KINOPUB_REFRESH_TOKEN.trim().isEmpty() && installed(KINOWATCH)
+                && dueFeed(now, kwAt, kwFail, FEED_EVERY);
+        boolean kinopoisk = !Config.KINOPOISK_KEY.trim().isEmpty() && hasKey(context) && installed(KINOPOISK)
+                && dueFeed(now, kpAt, kpFail, FEED_EVERY);
+        boolean youtube = youtubeConfigured() && installed(YOUTUBE)
+                && dueFeed(now, ytAt, ytFail, FEED_EVERY);
+        long photosAt = cache.getLong("photosAt", 0);
+        boolean nature = (!hasFeed(NATURE) || now < photosAt || now - photosAt > 24 * 3600_000L)
+                && (natureFail == 0 || now < natureFail || now - natureFail >= FEED_FAIL_EVERY);
         if (!kinowatch && !kinopoisk && !youtube && !nature) return;
         fetchingFeeds = true;
         feedIo.execute(() -> {
@@ -986,45 +1099,48 @@ final class Recs {
     }
 
     private void fetchFeeds(boolean kinowatch, boolean kinopoisk, boolean youtube, boolean nature) {
-        {
-            boolean ok = true;
+        if (kinowatch) {
             try {
-                if (kinowatch) putFeed(KINOWATCH, kinowatch());
+                putFeed(KINOWATCH, kinowatch());
+                kwAt = System.currentTimeMillis();
+                kwFail = 0;
             } catch (Exception e) {
-                ok = false;
-                AppLog.w("kino.watch: " + e.getMessage());
+                kwFail = System.currentTimeMillis();
+                AppLog.w("kino.watch: " + sanitizeError(e));
             }
-            try {
-                if (nature) {
-                    putFeed(NATURE, nature());
-                    cache.edit().putLong("photosAt", System.currentTimeMillis()).apply();
-                }
-            } catch (Exception e) {
-                AppLog.w("nature: " + e.getMessage());
-            }
-
-            try {
-                if (youtube) putFeed(YOUTUBE, youtube());
-            } catch (Exception e) {
-                ok = false;
-                AppLog.w("youtube: " + e.getMessage());
-            }
-            try {
-                if (kinopoisk) putFeed(KINOPOISK, kinopoiskTop());
-            } catch (Exception e) {
-                ok = false;
-                AppLog.w("kinopoisk top: " + e.getMessage());
-            }
-            // A failure (the TV just woke, Wi-Fi not up yet) is tried again in 5 minutes, not at the next half hour.
-            if (ok) {
-                feedsAt = System.currentTimeMillis();
-                feedsFailedAt = 0;
-            } else {
-                feedsFailedAt = System.currentTimeMillis();
-            }
-            saveFeeds();
-            notifyListeners();
         }
+        if (nature) {
+            try {
+                putFeed(NATURE, nature());
+                cache.edit().putLong("photosAt", System.currentTimeMillis()).apply();
+                natureFail = 0;
+            } catch (Exception e) {
+                natureFail = System.currentTimeMillis();
+                AppLog.w("nature: " + sanitizeError(e));
+            }
+        }
+        if (youtube) {
+            try {
+                putFeed(YOUTUBE, youtube());
+                ytAt = System.currentTimeMillis();
+                ytFail = 0;
+            } catch (Exception e) {
+                ytFail = System.currentTimeMillis();
+                AppLog.w("youtube: " + sanitizeError(e));
+            }
+        }
+        if (kinopoisk) {
+            try {
+                putFeed(KINOPOISK, kinopoiskTop());
+                kpAt = System.currentTimeMillis();
+                kpFail = 0;
+            } catch (Exception e) {
+                kpFail = System.currentTimeMillis();
+                AppLog.w("kinopoisk top: " + sanitizeError(e));
+            }
+        }
+        saveFeeds();
+        notifyListeners();
     }
 
     private void putFeed(String pkg, List<Pick> list) {
@@ -1041,7 +1157,9 @@ final class Recs {
             synchronized (feeds) {
                 for (Map.Entry<String, List<Pick>> e : feeds.entrySet()) o.put(e.getKey(), toJson(e.getValue()));
             }
-            cache.edit().putString("feeds", o.toString()).putLong("feedsAt", feedsAt).putInt("feedsVersion", FEEDS_VERSION)
+            writeAtomic(new File(context.getFilesDir(), "feeds.json"), o.toString());
+            cache.edit().putLong("kwAt", kwAt).putLong("ytAt", ytAt).putLong("kpAt", kpAt)
+                    .putInt("feedsVersion", FEEDS_VERSION)
                     .putString("feedsLanguage", Ui.language).apply();
         } catch (Exception ignored) {
         }
@@ -1051,7 +1169,6 @@ final class Recs {
      * KINO.WATCH's own four lists, taken in turn: new movies, new shows, popular shows, popular movies (no repeats).
      */
     private List<Pick> kinowatch() throws Exception {
-        String token = kinopubToken();
         String[][] lists = {
                 {"/v1/items/fresh?type=movie&perpage=20", "New"},
                 {"/v1/items/fresh?type=serial&perpage=20", "New"},
@@ -1059,7 +1176,7 @@ final class Recs {
                 {"/v1/items/popular?type=movie&perpage=20", "Popular"},
         };
         JSONArray[] items = new JSONArray[lists.length];
-        for (int l = 0; l < lists.length; l++) items[l] = optItems(token, lists[l][0]);
+        for (int l = 0; l < lists.length; l++) items[l] = optItemsWithRetry(lists[l][0], true);
         List<Pick> out = new ArrayList<>();
         java.util.Set<Integer> seen = new java.util.HashSet<>();
         for (int i = 0; i < 20 && out.size() < 40; i++) {
@@ -1075,21 +1192,24 @@ final class Recs {
     /** KINO.WATCH's best match for a title (kino.pub search): {id, title, year}, or null. */
     JSONObject findKinopub(String title, int year, String kind) throws Exception {
         if (Config.KINOPUB_REFRESH_TOKEN.trim().isEmpty()) throw new IOException("KINO.WATCH не подключён");
-        String token = sharedKinopubToken();
-        JSONArray items = optItems(token, "/v1/items/search?perpage=12&q=" + URLEncoder.encode(title, "UTF-8"));
         String want = normalize(title);
+        if (want.isEmpty()) return null;
+        JSONArray items = optItemsWithRetry("/v1/items/search?perpage=12&q=" + URLEncoder.encode(title, "UTF-8"), feedsOn);
         JSONObject best = null;
         double bestScore = 0;
         for (int i = 0; items != null && i < items.length(); i++) {
             JSONObject o = items.getJSONObject(i);
             String full = o.optString("title");
-            double score = 0;
+            double titleScore = 0;
             for (String part : full.split(" / ")) {
                 String p = normalize(part);
-                if (p.equals(want)) score = Math.max(score, 10);
-                else if (p.startsWith(want) || want.startsWith(p)) score = Math.max(score, 6);
-                else if (p.contains(want) || want.contains(p)) score = Math.max(score, 3);
+                if (p.isEmpty()) continue;
+                if (p.equals(want)) titleScore = Math.max(titleScore, 10);
+                else if (p.startsWith(want) || want.startsWith(p)) titleScore = Math.max(titleScore, 6);
+                else if (p.contains(want) || want.contains(p)) titleScore = Math.max(titleScore, 3);
             }
+            if (titleScore <= 0) continue;
+            double score = titleScore;
             if (year > 0 && o.optInt("year") == year) score += 4;
             String type = o.optString("type");
             boolean serial = type.contains("serial") || type.equals("tvshow");
@@ -1116,14 +1236,14 @@ final class Recs {
         List<String> out = new ArrayList<>();
         if (Config.KINOPUB_REFRESH_TOKEN.trim().isEmpty()) return out;
         try {
-            JSONObject o = kinopub(kinopubToken(), "/v1/history?perpage=50");
+            JSONObject o = kinopubWithRetry("/v1/history?perpage=50", true);
             JSONArray h = o.optJSONArray("history") != null ? o.optJSONArray("history") : o.optJSONArray("items");
             for (int i = 0; h != null && i < h.length() && out.size() < max; i++) {
                 JSONObject e = h.getJSONObject(i);
                 addTitle(out, e.optJSONObject("item") != null ? e.getJSONObject("item") : e);
             }
         } catch (Exception e) {
-            AppLog.w("kino.watch history: " + e.getMessage());
+            AppLog.w("kino.watch history: " + sanitizeError(e));
         }
         return out;
     }
@@ -1133,14 +1253,13 @@ final class Recs {
         List<String> out = new ArrayList<>();
         if (Config.KINOPUB_REFRESH_TOKEN.trim().isEmpty()) return out;
         try {
-            String token = kinopubToken();
-            JSONArray folders = optItems(token, "/v1/bookmarks");
+            JSONArray folders = optItemsWithRetry("/v1/bookmarks", true);
             for (int f = 0; folders != null && f < folders.length() && out.size() < max; f++) {
-                JSONArray items = optItems(token, "/v1/bookmarks/" + folders.getJSONObject(f).optInt("id"));
+                JSONArray items = optItemsWithRetry("/v1/bookmarks/" + folders.getJSONObject(f).optInt("id"), true);
                 for (int i = 0; items != null && i < items.length() && out.size() < max; i++) addTitle(out, items.getJSONObject(i));
             }
         } catch (Exception e) {
-            AppLog.w("kino.watch bookmarks: " + e.getMessage());
+            AppLog.w("kino.watch bookmarks: " + sanitizeError(e));
         }
         return out;
     }
@@ -1166,10 +1285,10 @@ final class Recs {
                 }
                 String next = o.optString("nextPageToken", "");
                 if (next.isEmpty()) break;
-                page = "&pageToken=" + next;
+                page = "&pageToken=" + URLEncoder.encode(next, "UTF-8");
             }
         } catch (Exception e) {
-            AppLog.w("youtube channels: " + e.getMessage());
+            AppLog.w("youtube channels: " + sanitizeError(e));
         }
         return out;
     }
@@ -1182,7 +1301,7 @@ final class Recs {
             JSONArray items = youtubeGet("/videos?part=snippet&myRating=like&maxResults=" + Math.min(50, max)).optJSONArray("items");
             for (int i = 0; items != null && i < items.length(); i++) out.add(items.getJSONObject(i).getJSONObject("snippet").optString("title"));
         } catch (Exception e) {
-            AppLog.w("youtube likes: " + e.getMessage());
+            AppLog.w("youtube likes: " + sanitizeError(e));
         }
         return out;
     }
@@ -1191,19 +1310,22 @@ final class Recs {
     String tmdbPoster(String title, int year) {
         if (!hasKey(context) || title == null || title.trim().isEmpty()) return null;
         try {
-            JSONArray results = get("/search/multi?language=ru-RU&include_adult=false&query=" + URLEncoder.encode(title, "UTF-8"))
+            JSONArray results = get("/search/multi?language=" + lang() + "&include_adult=false&query=" + URLEncoder.encode(title, "UTF-8"))
                     .optJSONArray("results");
             for (int i = 0; results != null && i < results.length(); i++) {
                 JSONObject r = results.getJSONObject(i);
                 String poster = r.optString("poster_path", "");
                 if (poster.isEmpty() || poster.equals("null")) continue;
                 String date = r.optString("release_date", r.optString("first_air_date", ""));
-                int y = date.length() >= 4 ? Integer.parseInt(date.substring(0, 4)) : 0;
+                int y = 0;
+                if (date.length() >= 4) {
+                    try { y = Integer.parseInt(date.substring(0, 4)); } catch (NumberFormatException ignored) {}
+                }
                 if (year > 0 && y > 0 && Math.abs(y - year) > 1) continue;
                 return "https://image.tmdb.org/t/p/w780" + poster;
             }
         } catch (Exception e) {
-            AppLog.w("tmdb poster: " + e.getMessage());
+            AppLog.w("tmdb poster: " + sanitizeError(e));
         }
         return null;
     }
@@ -1249,8 +1371,22 @@ final class Recs {
         return items == null || items.length() == 0 ? null : items.getJSONObject(0).getJSONObject("id").optString("videoId", null);
     }
 
-    private JSONArray optItems(String token, String path) throws IOException, org.json.JSONException {
-        return kinopub(token, path).optJSONArray("items");
+    private JSONArray optItemsWithRetry(String path, boolean canRefresh) throws Exception {
+        return kinopubWithRetry(path, canRefresh).optJSONArray("items");
+    }
+
+    private JSONObject kinopubWithRetry(String path, boolean canRefresh) throws Exception {
+        String token = canRefresh ? kinopubToken() : sharedKinopubToken();
+        try {
+            return kinopub(token, path);
+        } catch (KinopubAuthException e) {
+            if (!canRefresh) throw e;
+            return kinopub(kinopubToken(), path);
+        }
+    }
+
+    private static final class KinopubAuthException extends IOException {
+        KinopubAuthException(String msg) { super(msg); }
     }
 
     private static void addKinowatch(List<Pick> out, java.util.Set<Integer> seen, JSONObject o, String note) throws org.json.JSONException {
@@ -1344,9 +1480,13 @@ final class Recs {
             }
             int code = c.getResponseCode();
             if (code != 200) throw new IOException("sign-in expired (HTTP " + code + "): run tools/kinopub_token.py again");
-            JSONObject o = new JSONObject(read(c.getInputStream()));
+            JSONObject o;
+            try (InputStream in = c.getInputStream()) {
+                o = new JSONObject(read(in));
+            }
             access = o.getString("access_token");
-            long until = now + Math.max(600, o.optLong("expires_in", 86400) - 600) * 1000L;
+            long exp = Math.max(60, o.optLong("expires_in", 86400));
+            long until = now + Math.max(60, exp - Math.min(600, exp / 5)) * 1000L;
             sp.edit().putString("access", access).putString("refresh", o.optString("refresh_token", refresh)).putLong("until", until).commit();
             shareKinopubToken(access, until);
             return access;
@@ -1362,9 +1502,16 @@ final class Recs {
         c.setRequestProperty("Authorization", "Bearer " + token);
         try {
             int code = c.getResponseCode();
-            if (code == 401) context.getSharedPreferences("kinopub", Context.MODE_PRIVATE).edit().remove("access").commit();
+            if (code == 401) {
+                context.getSharedPreferences("kinopub", Context.MODE_PRIVATE).edit().remove("access").commit();
+                //noinspection ResultOfMethodCallIgnored
+                new File(context.getFilesDir(), "kinopub-access.json").delete();
+                throw new KinopubAuthException("HTTP 401 for " + path.replaceAll("\\?.*", ""));
+            }
             if (code != 200) throw new IOException("HTTP " + code + " for " + path.replaceAll("\\?.*", ""));
-            return new JSONObject(read(c.getInputStream()));
+            try (InputStream in = c.getInputStream()) {
+                return new JSONObject(read(in));
+            }
         } finally {
             c.disconnect();
         }
@@ -1374,6 +1521,7 @@ final class Recs {
 
     static final String YOUTUBE = "com.google.android.youtube.tv";
     private static final String YT_API = "https://www.googleapis.com/youtube/v3";
+    private final Object ytAuthLock = new Object();
     private volatile String ytToken;
     private volatile long ytTokenUntil;
 
@@ -1577,7 +1725,9 @@ final class Recs {
         c.setRequestProperty("User-Agent", "Mozilla/5.0 (FreeMyTV)");
         try {
             if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
-            return read(c.getInputStream());
+            try (InputStream in = c.getInputStream()) {
+                return read(in);
+            }
         } finally {
             c.disconnect();
         }
@@ -1596,8 +1746,10 @@ final class Recs {
             JSONObject pages;
             try {
                 if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
-                JSONObject q = new JSONObject(read(c.getInputStream())).optJSONObject("query");
-                pages = q == null ? null : q.optJSONObject("pages");
+                try (InputStream in = c.getInputStream()) {
+                    JSONObject q = new JSONObject(read(in)).optJSONObject("query");
+                    pages = q == null ? null : q.optJSONObject("pages");
+                }
             } finally {
                 c.disconnect();
             }
@@ -1655,8 +1807,9 @@ final class Recs {
         return total;
     }
 
-    private JSONObject youtubeGet(String path) throws IOException, org.json.JSONException {
-        if (ytToken == null || System.currentTimeMillis() > ytTokenUntil) {
+    private String youtubeToken() throws IOException, org.json.JSONException {
+        synchronized (ytAuthLock) {
+            if (ytToken != null && System.currentTimeMillis() < ytTokenUntil) return ytToken;
             HttpURLConnection c = (HttpURLConnection) new URL("https://oauth2.googleapis.com/token").openConnection();
             c.setConnectTimeout(8000);
             c.setReadTimeout(10000);
@@ -1672,25 +1825,47 @@ final class Recs {
                 }
                 int code = c.getResponseCode();
                 if (code != 200) throw new IOException("Google sign-in expired (HTTP " + code + "): run tools/youtube_token.py again");
-                JSONObject o = new JSONObject(read(c.getInputStream()));
+                JSONObject o;
+                try (InputStream in = c.getInputStream()) {
+                    o = new JSONObject(read(in));
+                }
                 ytToken = o.getString("access_token");
-                ytTokenUntil = System.currentTimeMillis() + (o.optLong("expires_in", 3600) - 120) * 1000L;
+                long exp = Math.max(60, o.optLong("expires_in", 3600));
+                ytTokenUntil = System.currentTimeMillis() + Math.max(30, exp - Math.min(120, exp / 5)) * 1000L;
+                return ytToken;
             } finally {
                 c.disconnect();
             }
         }
-        HttpURLConnection c = (HttpURLConnection) new URL(YT_API + path).openConnection();
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(10000);
-        c.setRequestProperty("Authorization", "Bearer " + ytToken);
-        try {
-            int code = c.getResponseCode();
-            if (code == 401) ytToken = null;
-            if (code != 200) throw new IOException("YouTube HTTP " + code);
-            return new JSONObject(read(c.getInputStream()));
-        } finally {
-            c.disconnect();
+    }
+
+    private JSONObject youtubeGet(String path) throws IOException, org.json.JSONException {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String token = youtubeToken();
+            HttpURLConnection c = (HttpURLConnection) new URL(YT_API + path).openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(10000);
+            c.setRequestProperty("Authorization", "Bearer " + token);
+            try {
+                int code = c.getResponseCode();
+                if (code == 401) {
+                    synchronized (ytAuthLock) {
+                        if (token.equals(ytToken)) {
+                            ytToken = null;
+                            ytTokenUntil = 0;
+                        }
+                    }
+                    if (attempt == 0) continue;
+                }
+                if (code != 200) throw new IOException("YouTube HTTP " + code);
+                try (InputStream in = c.getInputStream()) {
+                    return new JSONObject(read(in));
+                }
+            } finally {
+                c.disconnect();
+            }
         }
+        throw new IOException("YouTube HTTP 401");
     }
 
     /**
@@ -1700,29 +1875,41 @@ final class Recs {
      */
     private List<Pick> kinopoiskTop() throws Exception {
         List<Pick> candidates = new ArrayList<>();
-        HttpURLConnection c = (HttpURLConnection) new URL(
-                "https://kinopoiskapiunofficial.tech/api/v2.2/films/collections?type=TOP_POPULAR_ALL&page=1").openConnection();
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(10000);
-        c.setRequestProperty("Accept", "application/json");
-        c.setRequestProperty("X-API-KEY", Config.KINOPOISK_KEY.trim());
-        try {
-            int code = c.getResponseCode();
-            JSONArray items = code == 200 ? new JSONObject(read(c.getInputStream())).optJSONArray("items") : null;
-            if (code != 200) AppLog.w("kinopoisk top: HTTP " + code);
-            for (int i = 0; items != null && i < items.length(); i++) {
-                String imdb = items.getJSONObject(i).optString("imdbId", "");
-                if (!imdb.startsWith("tt")) continue;
-                try {
-                    JSONObject found = get("/find/" + imdb + "?external_source=imdb_id&language=" + lang());
-                    JSONArray m = found.optJSONArray("movie_results"), t = found.optJSONArray("tv_results");
-                    if (m != null && m.length() > 0) add(candidates, m.getJSONObject(0), "movie");
-                    else if (t != null && t.length() > 0) add(candidates, t.getJSONObject(0), "tv");
-                } catch (Exception ignored) {
+        long now = System.currentTimeMillis();
+        if (now > kinopoiskQuietUntil) {
+            HttpURLConnection c = (HttpURLConnection) new URL(
+                    "https://kinopoiskapiunofficial.tech/api/v2.2/films/collections?type=TOP_POPULAR_ALL&page=1").openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(10000);
+            c.setRequestProperty("Accept", "application/json");
+            c.setRequestProperty("X-API-KEY", Config.KINOPOISK_KEY.trim());
+            try {
+                int code = c.getResponseCode();
+                JSONArray items = null;
+                if (code == 200) {
+                    try (InputStream in = c.getInputStream()) {
+                        items = new JSONObject(read(in)).optJSONArray("items");
+                    }
+                } else {
+                    if (code == 402 || code == 429) kinopoiskQuietUntil = System.currentTimeMillis() + 3600_000L;
+                    AppLog.w("kinopoisk top: HTTP " + code);
                 }
+                for (int i = 0; items != null && i < items.length(); i++) {
+                    JSONObject item = items.getJSONObject(i);
+                    String imdb = item.optString("imdbId", "");
+                    if (!imdb.startsWith("tt")) continue;
+                    saveRawRating(imdb, item.optDouble("ratingKinopoisk", 0), item.optDouble("ratingImdb", 0));
+                    try {
+                        JSONObject found = get("/find/" + imdb + "?external_source=imdb_id&language=" + lang());
+                        JSONArray m = found.optJSONArray("movie_results"), t = found.optJSONArray("tv_results");
+                        if (m != null && m.length() > 0) add(candidates, m.getJSONObject(0), "movie");
+                        else if (t != null && t.length() > 0) add(candidates, t.getJSONObject(0), "tv");
+                    } catch (Exception ignored) {
+                    }
+                }
+            } finally {
+                c.disconnect();
             }
-        } finally {
-            c.disconnect();
         }
         int provider = kinopoiskProvider();
         if (provider != 0) {
@@ -1753,10 +1940,13 @@ final class Recs {
         return out;
     }
 
-    /** Kinopoisk's id among TMDB's streaming services in your country (0 if TMDB doesn't list it there). */
+    /** Kinopoisk's id among TMDB's streaming services in your country (0 if TMDB doesn't list it there; 7-day TTL when 0). */
     private int kinopoiskProvider() {
         int saved = ratings.getInt("kpProvider:" + REGION, -1);
-        if (saved >= 0) return saved;
+        long savedAt = ratings.getLong("kpProviderAt:" + REGION, 0);
+        long now = System.currentTimeMillis();
+        if (saved > 0) return saved;
+        if (saved == 0 && savedAt != 0 && now >= savedAt && now - savedAt < 7L * 24 * 3600_000L) return 0;
         try {
             JSONArray list = get("/watch/providers/movie?watch_region=" + REGION).getJSONArray("results");
             int id = 0;
@@ -1765,7 +1955,7 @@ final class Recs {
                     id = list.getJSONObject(i).optInt("provider_id");
                 }
             }
-            ratings.edit().putInt("kpProvider:" + REGION, id).apply();
+            ratings.edit().putInt("kpProvider:" + REGION, id).putLong("kpProviderAt:" + REGION, now).apply();
             return id;
         } catch (Exception e) {
             return 0;
@@ -1784,10 +1974,16 @@ final class Recs {
     }
 
     private static String read(InputStream in) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int n;
-        while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
-        return out.toString(StandardCharsets.UTF_8.name());
+        try (InputStream s = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int n, total = 0;
+            while ((n = s.read(buffer)) > 0) {
+                total += n;
+                if (total > 2 * 1024 * 1024) throw new IOException("response too large");
+                out.write(buffer, 0, n);
+            }
+            return out.toString(StandardCharsets.UTF_8.name());
+        }
     }
 }

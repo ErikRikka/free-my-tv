@@ -170,5 +170,13 @@ final class NewsOrderTests {
             check(top.equals(Arrays.asList("VR", "AI")), "top " + top);
             check(!NewsOrder.topLiked(w, NOW, 5).contains("Gone"), "tiny weights dropped");
         });
+        run("dropsFutureTimestamps", () -> {
+            List<NewsFeeds.Item> freshIn = Arrays.asList(item("near", NOW + 30 * 60_000L), item("far", NOW + 2 * 3600_000L));
+            List<NewsFeeds.Item> freshOut = NewsOrder.freshest(freshIn, new HashSet<>(), NOW);
+            check(freshOut.size() == 1 && "near".equals(freshOut.get(0).id), "freshest kept " + freshOut.size());
+            List<NewsOrder.Story> staleIn = Arrays.asList(at("ok", "T", NOW - 60_000L), at("future", "T", NOW + 2 * 3600_000L));
+            List<NewsOrder.Story> staleOut = NewsOrder.dropStale(staleIn, NOW);
+            check(staleOut.size() == 1 && "ok".equals(staleOut.get(0).id), "dropStale kept " + staleOut.size());
+        });
     }
 }

@@ -35,7 +35,10 @@ final class EveningPicks {
         int start = text.indexOf('{');
         while (start >= 0) {
             int end = closing(text, start);
-            if (end < 0) break;
+            if (end < 0) {   // a stray "{" never closes: the answer may still start after it
+                start = text.indexOf('{', start + 1);
+                continue;
+            }
             Object v = new Reader(text.substring(start, end + 1)).value();
             if (v instanceof Map && ((Map<?, ?>) v).get("picks") instanceof List) {
                 for (Object o : (List<?>) ((Map<?, ?>) v).get("picks")) {
@@ -57,14 +60,18 @@ final class EveningPicks {
         return out;
     }
 
-    /** Leaves out what was suggested in the last 90 days and what was already watched (by title). */
+    /** Leaves out what was suggested in the last 90 days and what was already watched (by title or original title). */
     static List<Item> fresh(List<Item> in, Map<String, Long> history, Set<String> watched, long now) {
         List<Item> out = new ArrayList<>();
         for (Item i : in) {
-            String k = key(i.title);
+            String k = key(i.title), ko = key(i.original);
             Long at = history.get(k);
             if (at != null && now - at < KEEP) continue;
-            if (watched.contains(k)) continue;
+            if (!ko.isEmpty()) {
+                Long ato = history.get(ko);
+                if (ato != null && now - ato < KEEP) continue;
+            }
+            if (watched.contains(k) || (!ko.isEmpty() && watched.contains(ko))) continue;
             out.add(i);
         }
         return out;
@@ -81,7 +88,12 @@ final class EveningPicks {
     }
 
     static void remember(Map<String, Long> history, List<Item> shown, long now) {
-        for (Item i : shown) history.put(key(i.title), now);
+        for (Item i : shown) {
+            String k = key(i.title);
+            if (!k.isEmpty()) history.put(k, now);
+            String ko = key(i.original);
+            if (!ko.isEmpty()) history.put(ko, now);
+        }
     }
 
     static void prune(Map<String, Long> history, long now) {
@@ -97,8 +109,9 @@ final class EveningPicks {
         return failedAt <= 0 || now < failedAt || now - failedAt >= RETRY;
     }
 
-    /** At or after 15:00 local time, and not built yet on today's date. */
+    /** At or after 15:00 local time, and not built yet on today's date (and not in the future). */
     static boolean due(long lastBuilt, long now, TimeZone tz) {
+        if (lastBuilt > now) return false;
         Calendar c = Calendar.getInstance(tz);
         c.setTimeInMillis(now);
         if (c.get(Calendar.HOUR_OF_DAY) < BUILD_HOUR) return false;
@@ -106,6 +119,21 @@ final class EveningPicks {
         Calendar b = Calendar.getInstance(tz);
         b.setTimeInMillis(lastBuilt);
         return b.get(Calendar.YEAR) != c.get(Calendar.YEAR) || b.get(Calendar.DAY_OF_YEAR) != c.get(Calendar.DAY_OF_YEAR);
+    }
+
+    /** Calendar days from `then` to `now` (0: the same date, 1: yesterday); -1 if `then` never was. */
+    static int daysAgo(long then, long now, TimeZone tz) {
+        if (then <= 0) return -1;
+        Calendar a = Calendar.getInstance(tz), b = Calendar.getInstance(tz);
+        a.setTimeInMillis(then);
+        b.setTimeInMillis(now);
+        int days = 0;
+        while (a.get(Calendar.YEAR) < b.get(Calendar.YEAR) || a.get(Calendar.YEAR) == b.get(Calendar.YEAR)
+                && a.get(Calendar.DAY_OF_YEAR) < b.get(Calendar.DAY_OF_YEAR)) {
+            a.add(Calendar.DAY_OF_YEAR, 1);
+            if (++days > 400) break;
+        }
+        return days;
     }
 
     /** A title as compared: lower case, ё as е, punctuation gone. */
