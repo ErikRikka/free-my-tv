@@ -152,7 +152,7 @@ final class EveningShelf {
         title.setTextSize(21 * k);
         why.setTextSize(19 * k);
         chip.setTextSize(17 * k);
-        float pad = 28 * k, top = r.top + 70 * k, bottom = r.bottom - 26 * k, h = bottom - top, gap = 22 * k;
+        float pad = 28 * k, top = r.top + 82 * k, bottom = r.bottom - 26 * k, h = bottom - top, gap = 22 * k;
         // Two rows of 4 portrait (2:3) posters when the card is tall enough, else one row
         int lines = h > 520 * k ? 2 : 1;
         float ph = Math.min((h - gap * (lines - 1)) / lines, 400 * k), pw = ph * 2 / 3;
@@ -342,7 +342,7 @@ final class EveningShelf {
     }
 
     private void drawPoster(Canvas c, int i) {
-        float f = Ui.clamp(focus[i].value), s = 1 + 0.08f * f;
+        float f = Ui.clamp(focus[i].value), s = 1 + 0.065f * f;
         RectF r = posterRects[i];
         tmp.set(r.centerX() - r.width() * s / 2, r.centerY() - r.height() * s / 2, r.centerX() + r.width() * s / 2, r.centerY() + r.height() * s / 2);
         Bitmap b = images.get(posters.get(i).image);
@@ -351,33 +351,39 @@ final class EveningShelf {
         } else {
             fill.setShader(null);
             fill.setColor(0x33FFFFFF);
-            c.drawRoundRect(tmp, 14 * k, 14 * k, fill);
+            c.drawRoundRect(tmp, 16 * k, 16 * k, fill);
         }
         if (f > 0.01f) {
             fill.setShader(null);
             fill.setStyle(Paint.Style.STROKE);
-            fill.setStrokeWidth(4 * k);
-            fill.setColor(Ui.alpha(0xFFFFFFFF, f));
-            c.drawRoundRect(tmp, 14 * k * s, 14 * k * s, fill);
+            fill.setStrokeWidth(3 * k);
+            fill.setColor(Ui.alpha(0xEBFFFFFF, f));
+            c.drawRoundRect(tmp, 16 * k * s, 16 * k * s, fill);
             fill.setStyle(Paint.Style.FILL);
         }
-        float x = tmp.left + 12 * k * s;
-        title.setColor(0xFFFFFFFF);
-        why.setColor(0xCCFFFFFF);
+        title.setColor(f > 0.5f ? 0xFFFFFFFF : 0xEBFFFFFF);
         c.save();
         c.scale(s, s, tmp.left, tmp.bottom);
-        c.drawText(posterTitle[i], tmp.left + 12 * k, tmp.bottom - 36 * k, title);
-        c.drawText(posterWhy[i], tmp.left + 12 * k, tmp.bottom - 13 * k, why);
+        c.drawText(posterTitle[i], tmp.left + 12 * k, tmp.bottom - (15 + 22 * f) * k, title);
+        if (f > 0.01f) {
+            why.setColor(Ui.alpha(0xFFFFFFFF, 0.78f * f));
+            c.drawText(posterWhy[i], tmp.left + 12 * k, tmp.bottom - 13 * k, why);
+        }
         c.restore();
     }
 
     private void drawRow(Canvas c, RectF r, int i, boolean inList, float focusValue, int ink, boolean night, boolean onCheck) {
         float f = Ui.clamp(focusValue);
-        if (onCheck) f = Math.min(f, 0.35f);   // the row stays lit, the button takes the white
-        if (f > 0.01f) {
+        if (f > 0.01f || onCheck) {
+            float bgAlpha = onCheck ? 0.14f : 0.18f * f;
             fill.setShader(null);
-            fill.setColor(Ui.alpha(0xFFFFFFFF, f));
-            c.drawRoundRect(r, 14 * k, 14 * k, fill);
+            fill.setColor(Ui.alpha(0xFFFFFFFF, bgAlpha));
+            c.drawRoundRect(r, 16 * k, 16 * k, fill);
+            fill.setStyle(Paint.Style.STROKE);
+            fill.setStrokeWidth(k);
+            fill.setColor(Ui.alpha(0xFFFFFFFF, onCheck ? 0.22f : 0.20f * f));
+            c.drawRoundRect(r, 16 * k, 16 * k, fill);
+            fill.setStyle(Paint.Style.FILL);
         }
         EveningPicks.Item item = cringe.get(i);
         float th = r.height() - 10 * k, tw = th * 16 / 9;
@@ -387,38 +393,39 @@ final class EveningShelf {
             c.drawBitmap(b, null, tmp, photo);
         } else {
             fill.setColor(night ? 0xFF633806 : 0xFFFAC775);
-            c.drawRoundRect(tmp, 8 * k, 8 * k, fill);
+            c.drawRoundRect(tmp, 10 * k, 10 * k, fill);
         }
         float x = tmp.right + 16 * k;
         android.text.StaticLayout w = inList ? listWhy[i] : rowWhy[i];
         float textH = title.getTextSize() * 1.25f + (w == null ? 0 : w.getHeight());
         float top = r.centerY() - textH / 2;   // title and its 1–2 lines, centered in the row
-        title.setColor(f > 0.5f ? 0xFF111114 : ink);
+        title.setColor(f > 0.5f || onCheck ? 0xFFFFFFFF : ink);
         c.drawText(inList ? listTitle[i] : rowTitle[i], x, top + title.getTextSize(), title);
         if (w != null) {
-            why.setColor(f > 0.5f ? 0xFF854F0B : night ? 0xFFFAC775 : 0xFF854F0B);
+            why.setColor(f > 0.5f || onCheck ? 0xFFFAC775 : night ? 0xCCF9C775 : 0xFF854F0B);
             c.save();
             c.translate(x, top + title.getTextSize() * 1.25f);
             w.draw(c);
             c.restore();
         }
-        // The check: a round button at the row's end, scaled and labeled when focused (→ from the row)
-        float d = Math.min(44 * k, r.height() - 16 * k) * (onCheck ? 1.15f : 1f);
+        // Only show the circular check button on the active row (or while focused on it).
+        if (f <= 0.01f && !onCheck) return;
+        float d = Math.min(44 * k, r.height() - 16 * k) * (onCheck ? 1.05f : 1f);
         tmp.set(r.right - 12 * k - d, r.centerY() - d / 2, r.right - 12 * k, r.centerY() + d / 2);
-        fill.setColor(onCheck ? 0xFFFFFFFF : f > 0.5f ? 0x1A111114 : Ui.alpha(ink, 0.12f));
+        fill.setColor(onCheck ? 0xF0F5F5F7 : Ui.alpha(0xFFFFFFFF, 0.22f * f));
         c.drawOval(tmp, fill);
-        small.setColor(onCheck || f > 0.5f ? 0xFF111114 : Ui.alpha(ink, 0.8f));
+        small.setColor(onCheck ? 0xFF111114 : Ui.alpha(0xFFFFFFFF, Math.max(0.75f, f)));
         c.drawText(seenLabel, tmp.centerX() - seenW / 2, tmp.centerY() + 7 * k, small);
         if (onCheck) {
             String wLabel = Ui.tr("Visto", "Watched");
-            float wLen = chip.measureText(wLabel), pW = wLen + 22 * k;
-            tmp.set(tmp.left - 8 * k - pW, r.centerY() - 16 * k, tmp.left - 8 * k, r.centerY() + 16 * k);
-            fill.setColor(0xFFFFFFFF);
-            c.drawRoundRect(tmp, 16 * k, 16 * k, fill);
+            float wLen = chip.measureText(wLabel), pW = wLen + 26 * k;
+            tmp.set(tmp.left - 8 * k - pW, r.centerY() - 18 * k, tmp.left - 8 * k, r.centerY() + 18 * k);
+            fill.setColor(0xF0F5F5F7);
+            c.drawRoundRect(tmp, 18 * k, 18 * k, fill);
             chip.setColor(0xFF111114);
-            c.drawText(wLabel, tmp.left + 11 * k, r.centerY() + 6 * k, chip);
+            c.drawText(wLabel, tmp.left + 13 * k, r.centerY() + 6 * k, chip);
         } else if (!item.playable()) {
-            small.setColor(f > 0.5f ? 0x99111114 : Ui.alpha(ink, 0.5f));
+            small.setColor(Ui.alpha(0xFFFFFFFF, 0.65f * f));
             c.drawText(tipOnly, r.right - 12 * k - d - 14 * k - tipOnlyW, r.top + 30 * k, small);
         }
     }
@@ -441,7 +448,7 @@ final class EveningShelf {
                 if (destroyed || gen != generation) return;
                 Bitmap src = fetch(url, poster ? 900 : 1000);   // covers big enough for the taller rows
                 if (src != null) {
-                    shaped = poster ? poster(src, pw, ph, 14 * scale) : cover(src, tw, th, 8 * scale);
+                    shaped = poster ? poster(src, pw, ph, 16 * scale) : cover(src, tw, th, 10 * scale);
                     src.recycle();
                 }
             } catch (Exception | OutOfMemoryError e) {

@@ -60,8 +60,8 @@ final class Spanish {
             case "Switching the home screen and screensaver…": return "Cambiando la pantalla de inicio y el protector de pantalla…";
             case "Android didn't accept the new home screen": return "Android no aceptó la nueva pantalla de inicio";
             case "Turning off apps (": return "Desactivando apps (";
-            case "Measuring Free My TV…": return "Midiendo Free My TV…";
-            case "Couldn't turn on Free My TV: ": return "No se pudo activar Free My TV: ";
+            case "Measuring Socks OS…": return "Midiendo Socks OS…";
+            case "Couldn't turn on Socks OS: ": return "No se pudo activar Socks OS: ";
             case "Turning the apps back on…": return "Reactivando las apps…";
             case "Turning apps back on (": return "Reactivando apps (";
             case "Restoring the original home screen…": return "Restaurando la pantalla de inicio original…";
@@ -69,16 +69,31 @@ final class Spanish {
             case "the original home screen": return "la pantalla de inicio original";
             case "Original mode, but I couldn't turn back on: ": return "Modo original, pero no se pudo reactivar: ";
             case "Couldn't go back to the original: ": return "No se pudo volver al modo original: ";
-            case "Free My TV's home screen crashed 3 times in a row; I switched back to the original one.": return "La pantalla de inicio de Free My TV falló 3 veces seguidas; volví a la original.";
+            case "Socks OS's home screen crashed 3 times in a row; I switched back to the original one.": return "La pantalla de inicio de Socks OS falló 3 veces seguidas; volví a la original.";
             case "the home screen": return "la pantalla de inicio";
             case "the screensaver": return "el protector de pantalla";
-            case "Couldn't check Free My TV: ": return "No se pudo comprobar Free My TV: ";
+            case "Couldn't check Socks OS: ": return "No se pudo comprobar Socks OS: ";
             case "The TV update turned back on ": return "La actualización del TV reactivó ";
             case "Turned off what was missing: ": return "Desactivé lo que faltaba: ";
-            case "The TV was updated; Free My TV is still on.": return "El TV se actualizó; Free My TV sigue activo.";
+            case "The TV was updated; Socks OS is still on.": return "El TV se actualizó; Socks OS sigue activo.";
             case "Connecting…": return "Conectando…";
             case "Accept “Allow USB debugging?” on the TV (tick “Always allow”).": return "Acepta “¿Permitir depuración USB?” en el TV (marca “Permitir siempre”).";
-            case "Free My TV's home screen ran into a problem.\nGoing back to the TV's original home screen…": return "La pantalla de inicio de Free My TV tuvo un problema.\nVolviendo a la pantalla original del TV…";
+            case "SELECTED": return "SELECCIONADO";
+            case "Continuous voice conversation via Gemini Live. Turns replies after a pause; Off disables the mic.": return "Conversación continua con Gemini Live. Por turnos responde tras una pausa; Desactivado apaga el micrófono.";
+            case "Plays a quiet fireplace loop after 5 minutes idle on the home screen.": return "Reproduce una chimenea suave tras 5 minutos inactivo en la pantalla de inicio.";
+            case "Shows or hides the News tile on the dock and pauses automatic refresh.": return "Muestra u oculta el icono de Noticias y pausa la actualización automática.";
+            case "Shows tonight's movie picks and the cringe feed in the bottom drawer.": return "Muestra las sugerencias de la noche y el feed cringe en el cajón inferior.";
+            case "Use OK or the left and right arrows to change this option.": return "Usa OK o las flechas izquierda y derecha para cambiar esta opción.";
+            case "Safely switch between Socks OS and the TV's factory home screen.": return "Cambia de forma segura entre Socks OS y la pantalla original del TV.";
+            case "Open a full-screen preview of the screensaver with clock and weather.": return "Abre una vista previa a pantalla completa del protector con reloj y clima.";
+            case "Language, theme, weather, quotes, news, fireplace, and voice assistant mode.": return "Idioma, tema, clima, cotizaciones, noticias, chimenea y asistente de voz.";
+            case "Choose which apps sit on the bottom dock and reorder them.": return "Elige qué apps aparecen en la barra inferior y cámbialas de orden.";
+            case "Choose which apps open from the remote's dedicated app buttons.": return "Elige qué apps se abren con los botones dedicados del control remoto.";
+            case "Open the system's native Android TV settings.": return "Abre los ajustes nativos de Android TV.";
+            case "Switching uses the TV's local ADB and can be reverted at any time.": return "El cambio usa el ADB local del TV y se puede revertir en cualquier momento.";
+            case "OK adds or removes an app from the dock. Left and right move it.": return "OK agrega o quita una app de la barra. Izquierda y derecha la mueven.";
+            case "Pick which app launches when you press each physical remote button.": return "Elige la app que se abre al presionar cada botón físico del control.";
+            case "Socks OS's home screen ran into a problem.\nGoing back to the TV's original home screen…": return "La pantalla de inicio de Socks OS tuvo un problema.\nVolviendo a la pantalla original del TV…";
             // Home Settings, Shelf and Remote Buttons (#15, #16, #17)
             case "Language": return "Idioma";
             case "Temperature": return "Temperatura";
@@ -196,9 +211,9 @@ final class Spanish {
             case "Auto-scroll off": return "Desplazamiento automático desactivado";
             case "Likes only steer the TMDB picks.": return "Los «me gusta» solo guían las sugerencias de TMDB.";
             default:
-                if (english.startsWith("Free My TV is on: new home screen and screensaver, ")) {
-                    return "Free My TV está activo: nueva pantalla de inicio y protector, "
-                            + english.substring("Free My TV is on: new home screen and screensaver, ".length()).replace(" apps turned off.", " apps desactivadas.");
+                if (english.startsWith("Socks OS is on: new home screen and screensaver, ")) {
+                    return "Socks OS está activo: nueva pantalla de inicio y protector, "
+                            + english.substring("Socks OS is on: new home screen and screensaver, ".length()).replace(" apps turned off.", " apps desactivadas.");
                 }
                 if (english.startsWith("On · ")) {
                     return "Activas · " + english.substring(5).replace(" titles from the TV's apps, 3 new ones every hour.",

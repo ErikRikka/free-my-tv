@@ -146,7 +146,10 @@ public class SettingsActivity extends Activity {
         private int w, h;
         private float k = 1;
         private Paint title, subtitle, version, heading, hint, rowLabel, rowValue, rowSub, header, cellLabel, cellValue, warn, spinner, white, shadow;
-        private TextPaint notice, warnPaint, fitPaint;
+        private Paint panelFill, panelRim, helpEyebrow, helpTitle;
+        private TextPaint notice, warnPaint, fitPaint, helpBody;
+        private StaticLayout helpLayout;
+        private String helpKey = "", helpTitleText = "";
 
         private final Runnable poll = new Runnable() {
             @Override public void run() {
@@ -177,7 +180,7 @@ public class SettingsActivity extends Activity {
             scene.setMotion(0.5f, 0.2f);
             scene.applyPalette();
             setFocusable(true);
-            setContentDescription("Free My TV");
+            setContentDescription("Socks OS");
             // TalkBack: one item per row, id = row + 1.
             spoken = new Spoken(this, new Spoken.Source() {
                 @Override public void items(List<Integer> out) { for (int i = 1; i <= rowCount(); i++) out.add(i); }
@@ -207,7 +210,7 @@ public class SettingsActivity extends Activity {
                     if (row == 0) {
                         String busyText = busyText();
                         String value = busy() ? (busyText.isEmpty() ? Ui.tr("Começando…", "Starting…") : busyText)
-                                : freeActive() ? "Free My TV" : Ui.tr("Original", "Original");
+                                : freeActive() ? "Socks OS" : Ui.tr("Original", "Original");
                         return Ui.tr("Início, ", "Home Screen, ") + value;
                     }
                     String[] names = {Ui.tr("Tela de Descanso, ver agora", "Screensaver, preview"), Ui.tr("Ajustes do Início", "Home Settings"),
@@ -215,7 +218,7 @@ public class SettingsActivity extends Activity {
                     return row - 1 < names.length ? names[row - 1] : "";
                 }
                 case HOME_CHOICE: {
-                    String name = row == 0 ? "Free My TV, " + Ui.tr("sem anúncios, com a tela de descanso nova", "no ads, with the new screensaver")
+                    String name = row == 0 ? "Socks OS, " + Ui.tr("sem anúncios, com a tela de descanso nova", "no ads, with the new screensaver")
                             : "Original, " + Ui.tr("o Início de fábrica da TV", "the TV's factory home screen");
                     boolean inUse = (row == 0) == freeActive();
                     return name + (inUse ? Ui.tr(". Em uso", ". In use") : "") + ", " + (row + 1) + Ui.tr(" de 2", " of 2");
@@ -291,33 +294,43 @@ public class SettingsActivity extends Activity {
             h = height;
             k = w / 1920f;
             scene.setSize(w, h);
-            title = Ui.text(Ui.displaySemibold, 50 * k, 0xFFFFFFFF);
-            title.setTextAlign(Paint.Align.CENTER);
-            subtitle = Ui.text(Ui.regular, 26 * k, 0x99FFFFFF);
-            subtitle.setTextAlign(Paint.Align.CENTER);
-            version = Ui.text(Ui.regular, 22 * k, 0x66FFFFFF);
-            version.setTextAlign(Paint.Align.CENTER);
-            heading = Ui.text(Ui.displaySemibold, 34 * k, 0xFFFFFFFF);
-            hint = Ui.text(Ui.regular, 23 * k, 0x8CFFFFFF);
-            rowLabel = Ui.text(Ui.medium, 30 * k, 0xF2FFFFFF);
-            rowValue = Ui.text(Ui.regular, 28 * k, 0x8CFFFFFF);
+            title = Ui.text(Ui.displaySemibold, 56 * k, 0xFFF5F5F7);
+            title.setLetterSpacing(-0.03f);
+            subtitle = Ui.text(Ui.regular, 23 * k, 0x85FFFFFF);
+            version = Ui.text(Ui.semibold, 14 * k, 0xAEFFFFFF);
+            version.setLetterSpacing(0.08f);
+            heading = Ui.text(Ui.semibold, 15 * k, 0x75FFFFFF);
+            heading.setLetterSpacing(0.14f);
+            hint = Ui.text(Ui.regular, 19 * k, 0x6BFFFFFF);
+            rowLabel = Ui.text(Ui.medium, 25 * k, 0xE6FFFFFF);
+            rowValue = Ui.text(Ui.medium, 24 * k, 0x8CFFFFFF);
             rowValue.setTextAlign(Paint.Align.RIGHT);
-            rowSub = Ui.text(Ui.regular, 23 * k, 0x8CFFFFFF);
-            header = Ui.text(Ui.semibold, 21 * k, 0x73FFFFFF);
-            header.setLetterSpacing(0.06f);
-            cellLabel = Ui.text(Ui.regular, 25 * k, 0xD9FFFFFF);
-            cellValue = Ui.numbers(Ui.regular, 25 * k, 0xD9FFFFFF);
+            rowSub = Ui.text(Ui.regular, 21 * k, 0x8CFFFFFF);
+            header = Ui.text(Ui.semibold, 19 * k, 0x73FFFFFF);
+            header.setLetterSpacing(0.08f);
+            cellLabel = Ui.text(Ui.regular, 24 * k, 0xD9FFFFFF);
+            cellValue = Ui.numbers(Ui.regular, 24 * k, 0xD9FFFFFF);
             cellValue.setTextAlign(Paint.Align.RIGHT);
-            warn = Ui.text(Ui.regular, 23 * k, AMBER);
+            warn = Ui.text(Ui.regular, 22 * k, AMBER);
             warnPaint = new TextPaint(warn);
-            notice = new TextPaint(Ui.text(Ui.regular, 23 * k, 0xB3FFFFFF));
+            notice = new TextPaint(Ui.text(Ui.regular, 22 * k, 0xB3FFFFFF));
             fitPaint = new TextPaint();
+            panelFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            panelRim = new Paint(Paint.ANTI_ALIAS_FLAG);
+            panelRim.setStyle(Paint.Style.STROKE);
+            panelRim.setStrokeWidth(k);
+            helpEyebrow = Ui.text(Ui.semibold, 12 * k, 0x70FFFFFF);
+            helpEyebrow.setLetterSpacing(0.14f);
+            helpTitle = Ui.text(Ui.semibold, 26 * k, 0xFFF5F5F7);
+            helpTitle.setLetterSpacing(-0.015f);
+            helpBody = new TextPaint(Ui.text(Ui.regular, 19 * k, 0xA8FFFFFF));
+            helpKey = "";
             spinner = new Paint(Paint.ANTI_ALIAS_FLAG);
             spinner.setStyle(Paint.Style.STROKE);
             spinner.setStrokeCap(Paint.Cap.ROUND);
             spinner.setStrokeWidth(3.5f * k);
             white = new Paint(Paint.ANTI_ALIAS_FLAG);
-            white.setColor(0xFFF5F5F7);
+            white.setColor(0xF0F2F4F7);
             shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
             shadow.setMaskFilter(new BlurMaskFilter(22 * k, BlurMaskFilter.Blur.NORMAL));
         }
@@ -364,24 +377,138 @@ public class SettingsActivity extends Activity {
             }
             scene.drawBackground(c);
 
-            // On the left: big symbol, title, description.
-            float cx = 500 * k;
-            Symbols.draw(getContext(), c, "sparkles", cx, 400 * k, 150 * k, 0xEBFFFFFF);
-            c.drawText("Free My TV", cx, 612 * k, title);
-            c.drawText(Ui.tr("Início e tela de descanso da TV", "Your TV's home screen and screensaver"), cx, 660 * k, subtitle);
-            c.drawText(versionName(getContext()), cx, 704 * k, version);
+            // Left Editorial Split: compact brand row + version pill + contextual help card.
+            float lx = 112 * k, brandCy = 254 * k;
+            Symbols.draw(getContext(), c, "sparkles", lx + 34 * k, brandCy, 68 * k, 0xE0FFFFFF);
+            float tx = lx + 86 * k;
+            c.drawText("Socks OS", tx, brandCy + Ui.halfCap(title), title);
+            String ver = versionName(getContext());
+            float vw = version.measureText(ver), vx = tx + title.measureText("Socks OS") + 18 * k;
+            tmp.set(vx, brandCy - 14 * k, vx + vw + 22 * k, brandCy + 14 * k);
+            panelFill.setColor(0x14FFFFFF);
+            c.drawRoundRect(tmp, 14 * k, 14 * k, panelFill);
+            panelRim.setColor(0x1FFFFFFF);
+            c.drawRoundRect(tmp, 14 * k, 14 * k, panelRim);
+            c.drawText(ver, tmp.left + 11 * k, tmp.centerY() + Ui.halfCap(version), version);
+            c.drawText(Ui.tr("Início e tela de descanso da TV", "Your TV's home screen and screensaver"), lx, 330 * k, subtitle);
+            drawContextHelp(c, lx, 470 * k, 640 * k);
 
             if (screen == MAIN) drawMain(c, seconds); else if (screen == HOME_CHOICE) drawChoice(c); else if (screen == PICKER) drawPicker(c); else if (screen == SHELF_EDIT) drawShelfEditor(c); else drawList(c);
+        }
+
+        private void drawContextHelp(Canvas c, float x, float top, float width) {
+            String key = screen + ":" + pickScroll + ":" + focus + ":" + Ui.language;
+            if (!key.equals(helpKey)) {
+                helpKey = key;
+                String[] info = helpInfo();
+                helpTitleText = info[0];
+                String body = info[1];
+                helpLayout = body.isEmpty() ? null : StaticLayout.Builder.obtain(body, 0, body.length(), helpBody, Math.round(width - 68 * k))
+                        .setMaxLines(4).setLineSpacing(6 * k, 1).setEllipsize(TextUtils.TruncateAt.END).build();
+            }
+            if (helpLayout == null) return;
+            float innerH = 114 * k + helpLayout.getHeight();
+            tmp.set(x, top, x + width, top + innerH);
+            panelFill.setColor(0x09FFFFFF);
+            c.drawRoundRect(tmp, 28 * k, 28 * k, panelFill);
+            panelRim.setColor(0x17FFFFFF);
+            c.drawRoundRect(tmp, 28 * k, 28 * k, panelRim);
+            tmp.inset(6 * k, 6 * k);
+            panelFill.setColor(0x08FFFFFF);
+            c.drawRoundRect(tmp, 22 * k, 22 * k, panelFill);
+            panelRim.setColor(0x1AFFFFFF);
+            c.drawRoundRect(tmp, 22 * k, 22 * k, panelRim);
+            c.drawText(Ui.tr("SELECIONADO", "SELECTED"), x + 34 * k, top + 44 * k, helpEyebrow);
+            c.drawText(helpTitleText, x + 34 * k, top + 82 * k, helpTitle);
+            c.save();
+            c.translate(x + 34 * k, top + 100 * k);
+            helpLayout.draw(c);
+            c.restore();
+        }
+
+        private String[] helpInfo() {
+            if (screen == HOME_SETTINGS) {
+                int at = pickScroll + focus;
+                String[] labels = settingLabels();
+                String lbl = at >= 0 && at < labels.length ? labels[at] : "";
+                int afterCoins = COIN_ROWS + coinCount();
+                if (at == afterCoins + 3) {
+                    return new String[] {lbl, Ui.tr("Conversa contínua com o Gemini Live. Em turnos, a resposta vem após a pausa; desligado desativa o microfone.",
+                            "Continuous voice conversation via Gemini Live. Turns replies after a pause; Off disables the mic.")};
+                }
+                if (at == afterCoins + 2) {
+                    return new String[] {lbl, Ui.tr("Toca um som suave de lareira após 5 minutos sem apertar teclas na tela inicial.",
+                            "Plays a quiet fireplace loop after 5 minutes idle on the home screen.")};
+                }
+                if (at == afterCoins + 1) {
+                    return new String[] {lbl, Ui.tr("Mostra ou oculta o bloco de notícias na prateleira e pausa a atualização automática.",
+                            "Shows or hides the News tile on the dock and pauses automatic refresh.")};
+                }
+                if (at == afterCoins) {
+                    return new String[] {lbl, Ui.tr("Exibe a seleção diária de filmes e a lista cringe no menu inferior.",
+                            "Shows tonight's movie picks and the cringe feed in the bottom drawer.")};
+                }
+                return new String[] {lbl, Ui.tr("Use OK ou as setas esquerda e direita para ajustar esta opção.",
+                        "Use OK or the left and right arrows to change this option.")};
+            }
+            if (screen == MAIN) {
+                String[] titles = {Ui.tr("Início", "Home Screen"), Ui.tr("Tela de Descanso", "Screensaver"),
+                        Ui.tr("Ajustes do Início", "Home Settings"), Ui.tr("Prateleira", "Shelf"),
+                        Ui.tr("Botões do Controle", "Remote Buttons"), Ui.tr("Ajustes da TV", "TV Settings")};
+                String[] bodies = {
+                        Ui.tr("Alterna entre o Socks OS e a tela inicial original da TV com segurança.",
+                                "Safely switch between Socks OS and the TV's factory home screen."),
+                        Ui.tr("Abre uma prévia em tela cheia da tela de descanso com o clima e o relógio.",
+                                "Open a full-screen preview of the screensaver with clock and weather."),
+                        Ui.tr("Idioma, tema, clima, cotações, notícias, lareira e modo do assistente de voz.",
+                                "Language, theme, weather, quotes, news, fireplace, and voice assistant mode."),
+                        Ui.tr("Escolha quais aplicativos aparecem na barra inferior e ajuste a ordem.",
+                                "Choose which apps sit on the bottom dock and reorder them."),
+                        Ui.tr("Defina quais aplicativos abrem pelos botões dedicados do controle remoto.",
+                                "Choose which apps open from the remote's dedicated app buttons."),
+                        Ui.tr("Abre as configurações do próprio sistema Android TV.",
+                                "Open the system's native Android TV settings.")
+                };
+                int i = Math.max(0, Math.min(titles.length - 1, focus));
+                return new String[] {titles[i], bodies[i]};
+            }
+            if (screen == HOME_CHOICE) {
+                return new String[] {focus == 0 ? "Socks OS" : Ui.tr("Original", "Original"),
+                        Ui.tr("A troca usa o ADB local da própria TV e pode ser revertida a qualquer momento.",
+                                "Switching uses the TV's local ADB and can be reverted at any time.")};
+            }
+            if (screen == SHELF_EDIT) {
+                return new String[] {Ui.tr("Prateleira", "Shelf"),
+                        Ui.tr("OK adiciona ou remove da barra. Esquerda e direita mudam a posição.",
+                                "OK adds or removes an app from the dock. Left and right move it.")};
+            }
+            if (screen == REMOTE_KEYS) {
+                return new String[] {Ui.tr("Botões do Controle", "Remote Buttons"),
+                        Ui.tr("Escolha o aplicativo que será aberto por cada botão físico do controle.",
+                                "Pick which app launches when you press each physical remote button.")};
+            }
+            return new String[] {"Socks OS", ""};
+        }
+
+        private void drawListTray(Canvas c, float top, int rows, float rowH, float rowGap) {
+            if (rows <= 0) return;
+            float trayBottom = top + rows * rowH + Math.max(0, rows - 1) * rowGap;
+            tmp.set(LIST_X * k - 8 * k, top - 8 * k, LIST_R * k + 8 * k, trayBottom + 8 * k);
+            panelFill.setColor(0x09FFFFFF);
+            c.drawRoundRect(tmp, 26 * k, 26 * k, panelFill);
+            panelRim.setColor(0x17FFFFFF);
+            c.drawRoundRect(tmp, 26 * k, 26 * k, panelRim);
         }
 
         private void drawMain(Canvas c, float seconds) {
             boolean working = busy();
             String busyText = busyText();
-            String mode = freeActive() ? "Free My TV" : Ui.tr("Original", "Original");
+            String mode = freeActive() ? "Socks OS" : Ui.tr("Original", "Original");
             String[] labels = {Ui.tr("Início", "Home Screen"), Ui.tr("Tela de Descanso", "Screensaver"),
                     Ui.tr("Ajustes do Início", "Home Settings"), Ui.tr("Prateleira", "Shelf"),
                     Ui.tr("Botões do Controle", "Remote Buttons"), Ui.tr("Ajustes da TV", "TV Settings")};
             String[] values = {working ? "" : mode, Ui.tr("Ver agora", "Preview"), "", "", "", ""};
+            drawListTray(c, LIST_TOP * k, 6, ROW_H * k, ROW_GAP * k);
             for (int i = 0; i < 6; i++) {
                 float y = (LIST_TOP + i * (ROW_H + ROW_GAP)) * k;
                 rowRect.set(LIST_X * k, y, LIST_R * k, y + ROW_H * k);
@@ -459,16 +586,18 @@ public class SettingsActivity extends Activity {
         /** List row: no background; focused, white with a shadow (the Apple TV focus). Returns how focused it is. */
         private float drawRowBackground(Canvas c, int i) {
             float f = Ui.clamp(pop[i].value);
+            panelFill.setColor(0x08FFFFFF);
+            c.drawRoundRect(rowRect, 18 * k, 18 * k, panelFill);
             if (f > 0.01f) {
-                float s = 1 + 0.02f * f;
+                float s = 1 + 0.015f * f;
                 float cx = rowRect.centerX(), cy = rowRect.centerY();
                 tmp.set(cx - rowRect.width() * s / 2, cy - rowRect.height() * s / 2, cx + rowRect.width() * s / 2, cy + rowRect.height() * s / 2);
                 float r = 18 * k * s;
                 tmp.offset(0, 10 * k * f);
-                shadow.setColor(Ui.alpha(0xFF000000, 0.4f * f));
+                shadow.setColor(Ui.alpha(0xFF000000, 0.34f * f));
                 c.drawRoundRect(tmp, r, r, shadow);
                 tmp.offset(0, -10 * k * f);
-                white.setAlpha(Math.round(255 * f));
+                white.setAlpha(Math.round(242 * f));
                 c.drawRoundRect(tmp, r, r, white);
                 rowRect.set(tmp);
             }
@@ -480,7 +609,7 @@ public class SettingsActivity extends Activity {
             c.drawText(Ui.tr("COMPARAÇÃO", "COMPARISON"), x, y, header);
             cellValue.setColor(0x73FFFFFF);
             c.drawText(Ui.tr("Original", "Original"), colA, y, cellValue);
-            c.drawText("Free My TV", colB, y, cellValue);
+            c.drawText("Socks OS", colB, y, cellValue);
             cellValue.setColor(0xD9FFFFFF);
             JSONObject metrics = state.optJSONObject("metrics");
             JSONObject a = metrics == null ? null : metrics.optJSONObject(HomeMode.ORIGINAL);
@@ -517,9 +646,10 @@ public class SettingsActivity extends Activity {
         /** Home screen choice: Free My TV or the original, with a check on the one in use. */
         private void drawChoice(Canvas c) {
             c.drawText(Ui.tr("Início", "Home Screen"), LIST_X * k + 30 * k, (LIST_TOP - 24) * k, heading);
-            String[][] options = {{"Free My TV", Ui.tr("Sem anúncios, com a tela de descanso nova", "No ads, with the new screensaver")},
+            String[][] options = {{"Socks OS", Ui.tr("Sem anúncios, com a tela de descanso nova", "No ads, with the new screensaver")},
                     {Ui.tr("Original", "Original"), Ui.tr("O Início de fábrica da TV", "The TV's factory home screen")}};
             int current = freeActive() ? 0 : 1;
+            drawListTray(c, (LIST_TOP + 20) * k, 2, CHOICE_H * k, ROW_GAP * k);
             for (int i = 0; i < 2; i++) {
                 float y = (LIST_TOP + 20 + i * (CHOICE_H + ROW_GAP)) * k;
                 rowRect.set(LIST_X * k, y, LIST_R * k, y + CHOICE_H * k);
@@ -563,9 +693,9 @@ public class SettingsActivity extends Activity {
 
         private static String versionName(Context c) {
             try {
-                return "Free My TV " + c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+                return "v" + c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
             } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-                return "Free My TV";
+                return "v4.1";
             }
         }
 
@@ -915,6 +1045,7 @@ public class SettingsActivity extends Activity {
         private void drawShelfEditor(Canvas c) {
             c.drawText(Ui.tr("Prateleira", "Shelf"), LIST_X * k + 30 * k, (LIST_TOP - 24) * k, heading);
             int rows = rowCount();
+            drawListTray(c, (LIST_TOP + 20) * k, rows, LIST_ROW_H * k, LIST_ROW_GAP * k);
             for (int i = 0; i < rows; i++) {
                 String[] app = shelfRows.get(pickScroll + i);
                 int place = shelfOrder.indexOf(app[0]);
@@ -960,6 +1091,7 @@ public class SettingsActivity extends Activity {
             String title = pickFor == PICK_CITY ? Ui.tr("Cidade", "City") : keyLabels()[pickFor - 1];
             c.drawText(title, LIST_X * k + 30 * k, (LIST_TOP - 24) * k, heading);
             int rows = rowCount();
+            drawListTray(c, (LIST_TOP + 20) * k, rows, LIST_ROW_H * k, LIST_ROW_GAP * k);
             for (int i = 0; i < rows; i++) {
                 int at = pickScroll + i;
                 float y = (LIST_TOP + 20 + i * (LIST_ROW_H + LIST_ROW_GAP)) * k;
@@ -987,6 +1119,7 @@ public class SettingsActivity extends Activity {
             int offset = keys ? 0 : pickScroll;
             int rows = Math.min(rowCount(), Math.max(0, labels.length - offset));
             int afterCoins = COIN_ROWS + coinCount();
+            drawListTray(c, (LIST_TOP + 20) * k, rows, LIST_ROW_H * k, LIST_ROW_GAP * k);
             for (int i = 0; i < rows; i++) {
                 int at = offset + i;
                 float y = (LIST_TOP + 20 + i * (LIST_ROW_H + LIST_ROW_GAP)) * k;

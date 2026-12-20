@@ -2,7 +2,7 @@
 
 <img src="docs/assets/icon-512.png" width="96" alt="">
 
-# Free My TV
+# Socks OS
 
 **A fast, ad-free home screen for Google TV, LG and Samsung TVs.**
 
@@ -24,7 +24,7 @@ Open source. Built with Claude Code. One button to undo.
 - **Light by day, dark by night.** It follows your city's real sunset, the way your phone does.
 - **A screensaver to match.** Full-screen photos of the picks with a big glass clock.
 - **Fast.** 60 fps, every frame in 16.6 ms, on the TV's own chip. The home screen uses 96 MB of memory instead of 242 MB (−60%).<br><sub>Measured on a 98″ TCL Google TV running Android 14.</sub>
-- **Set up on the TV.** Language, your city, temperature, theme, the weather and prices cards, which coins, and the apps on the shelf, in Free My TV's own settings.
+- **Set up on the TV.** Language, your city, temperature, theme, the weather and prices cards, which coins, and the apps on the shelf, in Socks OS's own settings.
 - **Safe.** No root. Nothing is uninstalled. One button brings back the factory home screen.
 
 ## Install
@@ -61,13 +61,13 @@ About ten minutes. You need a Google TV or Android TV (Android 9 or newer) and a
 4. **Install:**
    ```bash
    adb connect 192.168.1.50:5555
-   adb install -r FreeMyTV.apk
+   adb install -r SocksOS.apk
    ```
    On TCL TVs, also let it run in the background (TCL blocks it by default, and the switch never starts):
    ```bash
    adb shell "appops set io.freemytv AUTO_START allow || appops set io.freemytv APP_AUTO_START allow"
    ```
-5. **On the TV**, open *Free My TV* → *Home Screen* → *Free My TV*.
+5. **On the TV**, open *Socks OS* → *Home Screen* → *Socks OS*.
 
 ## LG TVs (webOS)
 
@@ -182,7 +182,7 @@ It's your code, and Claude Code finds its way around it. Try:
 | File | What it is |
 |---|---|
 | [`HomeView.java`](app/src/io/freemytv/HomeView.java) | The home screen |
-| [`HomeMode.java`](app/src/io/freemytv/HomeMode.java) | Switching between Free My TV and Original |
+| [`HomeMode.java`](app/src/io/freemytv/HomeMode.java) | Switching between Socks OS and Original |
 | [`Adb.java`](app/src/io/freemytv/Adb.java) | The TV's own ADB, from inside the TV |
 | [`Recs.java`](app/src/io/freemytv/Recs.java) | The picks (TMDB) |
 | [`HomeData.java`](app/src/io/freemytv/HomeData.java) | Weather and prices |

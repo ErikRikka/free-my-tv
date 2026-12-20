@@ -28,6 +28,7 @@ final class Scene {
     private final Paint flatFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint flatRim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fallback = new Paint();
+    private final Paint grainPaint = createGrainPaint();
     private final Recording auroraNode = Recording.create("aurora");
     // The layer is drawn at a quarter size and scaled up: filtered, its soft shapes stay soft instead of stepping.
     private final Paint layerPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -227,6 +228,7 @@ final class Scene {
         if (aurora == null) {
             if (fallback.getShader() == null) applyPalette();
             c.drawRect(0, 0, w, h, fallback);
+            c.drawRect(0, 0, w, h, grainPaint);
             return;
         }
         if (auroraDirty) {
@@ -242,6 +244,23 @@ final class Scene {
         c.scale((float) w / lw, (float) h / lh);
         auroraNode.draw(c);
         c.restore();
+        c.drawRect(0, 0, w, h, grainPaint);
+    }
+
+    private static Paint createGrainPaint() {
+        int size = 64;
+        int[] px = new int[size * size];
+        int seed = 0x51C39B2D;
+        for (int i = 0; i < px.length; i++) {
+            seed = seed * 1664525 + 1013904223;
+            int v = (seed >>> 24) & 0xFF;
+            px[i] = 0xFF000000 | (v << 16) | (v << 8) | v;
+        }
+        Bitmap tile = Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888);
+        Paint p = new Paint();
+        p.setShader(new BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
+        p.setAlpha(7);
+        return p;
     }
 
     /**

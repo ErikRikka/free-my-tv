@@ -159,8 +159,8 @@ final class Russian {
             case "Switching the home screen and screensaver…": return "Переключение главного экрана и заставки…";
             case "Android didn't accept the new home screen": return "Android не принял новый главный экран";
             case "Turning off apps (": return "Отключение приложений (";
-            case "Measuring Free My TV…": return "Замер Free My TV…";
-            case "Couldn't turn on Free My TV: ": return "Не удалось включить Free My TV: ";
+            case "Measuring Socks OS…": return "Замер Socks OS…";
+            case "Couldn't turn on Socks OS: ": return "Не удалось включить Socks OS: ";
             case "Turning the apps back on…": return "Включение приложений…";
             case "Turning apps back on (": return "Включение приложений (";
             case "Restoring the original home screen…": return "Восстановление заводского главного экрана…";
@@ -168,13 +168,13 @@ final class Russian {
             case "the original home screen": return "заводской главный экран";
             case "Original mode, but I couldn't turn back on: ": return "Заводской режим, но не удалось включить: ";
             case "Couldn't go back to the original: ": return "Не удалось восстановить заводской режим: ";
-            case "Free My TV's home screen crashed 3 times in a row; I switched back to the original one.": return "Главный экран Free My TV аварийно завершился 3 раза подряд; восстановлен заводской главный экран.";
+            case "Socks OS's home screen crashed 3 times in a row; I switched back to the original one.": return "Главный экран Socks OS аварийно завершился 3 раза подряд; восстановлен заводской главный экран.";
             case "the home screen": return "главный экран";
             case "the screensaver": return "заставка";
-            case "Couldn't check Free My TV: ": return "Не удалось проверить Free My TV: ";
+            case "Couldn't check Socks OS: ": return "Не удалось проверить Socks OS: ";
             case "The TV update turned back on ": return "После обновления телевизора снова включены: ";
             case "Turned off what was missing: ": return "Дополнительно отключены: ";
-            case "The TV was updated; Free My TV is still on.": return "Телевизор обновлён; Free My TV по-прежнему включён.";
+            case "The TV was updated; Socks OS is still on.": return "Телевизор обновлён; Socks OS по-прежнему включён.";
             case "Connecting…": return "Подключение…";
             case "Accept “Allow USB debugging?” on the TV (tick “Always allow”).": return "На телевизоре разрешите отладку по USB и отметьте «Всегда разрешать».";
             case "Language": return "Язык";
@@ -248,7 +248,22 @@ final class Russian {
             case "Soap": return "Мыльная опера";
             case "Talk": return "Ток-шоу";
             case "": return "";
-            case "Free My TV's home screen ran into a problem.\nGoing back to the TV's original home screen…": return "Ошибка главного экрана Free My TV.\nВозвращаемся к заводскому главному экрану…";
+            case "SELECTED": return "ВЫБРАНО";
+            case "Continuous voice conversation via Gemini Live. Turns replies after a pause; Off disables the mic.": return "Непрерывный голосовой диалог через Gemini Live. «По очереди» отвечает после паузы, «Выкл.» отключает микрофон.";
+            case "Plays a quiet fireplace loop after 5 minutes idle on the home screen.": return "Тихий звук камина через 5 минут простоя на главном экране.";
+            case "Shows or hides the News tile on the dock and pauses automatic refresh.": return "Показывает или скрывает плитку новостей в доке и приостанавливает их обновление.";
+            case "Shows tonight's movie picks and the cringe feed in the bottom drawer.": return "Показывает вечернюю подборку фильмов и ленту кринжа в нижнем меню.";
+            case "Use OK or the left and right arrows to change this option.": return "Нажмите OK или стрелки влево и вправо, чтобы изменить значение.";
+            case "Safely switch between Socks OS and the TV's factory home screen.": return "Безопасное переключение между Socks OS и заводским главным экраном ТВ.";
+            case "Open a full-screen preview of the screensaver with clock and weather.": return "Полноэкранный предпросмотр заставки с часами и погодой.";
+            case "Language, theme, weather, quotes, news, fireplace, and voice assistant mode.": return "Язык, тема, погода, котировки, новости, камин и режим голосового помощника.";
+            case "Choose which apps sit on the bottom dock and reorder them.": return "Выбор приложений для нижнего дока и изменение их порядка.";
+            case "Choose which apps open from the remote's dedicated app buttons.": return "Выбор приложений для отдельных кнопок пульта.";
+            case "Open the system's native Android TV settings.": return "Открывает системные настройки Android TV.";
+            case "Switching uses the TV's local ADB and can be reverted at any time.": return "Переключение использует локальный ADB телевизора и обратимо в любой момент.";
+            case "OK adds or removes an app from the dock. Left and right move it.": return "OK добавляет или убирает приложение из дока. Влево и вправо меняют порядок.";
+            case "Pick which app launches when you press each physical remote button.": return "Выберите приложение, которое откроет каждая физическая кнопка пульта.";
+            case "Socks OS's home screen ran into a problem.\nGoing back to the TV's original home screen…": return "Ошибка главного экрана Socks OS.\nВозвращаемся к заводскому главному экрану…";
             case "debugging is off on the TV (port 5555 closed)": return "отладка на телевизоре выключена (порт 5555 закрыт)";
             case "debugging permission wasn't accepted on the TV": return "на телевизоре не разрешена отладка";
             case "the TV's ADB didn't respond": return "ADB телевизора не ответил";
@@ -266,7 +281,7 @@ final class Russian {
                         + "Недоступные сети там не отображаются: Claude Code может удалить их с компьютера.";
             default:
                 // Notices are saved in the language in use when they were generated.
-                String[] prefixes = {"Couldn't check Free My TV: ", "Couldn't turn on Free My TV: ",
+                String[] prefixes = {"Couldn't check Socks OS: ", "Couldn't turn on Socks OS: ",
                         "Couldn't go back to the original: ", "Original mode, but I couldn't turn back on: "};
                 for (String p : prefixes) if (english.startsWith(p)) return text(p) + text(english.substring(p.length()));
                 String shelfPrefix = "OK adds or removes (up to ";
@@ -275,10 +290,10 @@ final class Russian {
                     String n = english.substring(shelfPrefix.length(), english.length() - shelfSuffix.length());
                     return "OK — добавить или убрать (до " + n + "). ← → — изменить порядок.";
                 }
-                String prefix = "Free My TV is on: new home screen and screensaver, ";
+                String prefix = "Socks OS is on: new home screen and screensaver, ";
                 if (english.startsWith(prefix) && english.endsWith(" apps turned off.")) {
                     String n = english.substring(prefix.length(), english.length() - " apps turned off.".length());
-                    return "Free My TV включён: новый главный экран и заставка; отключено приложений: " + n + ".";
+                    return "Socks OS включён: новый главный экран и заставка; отключено приложений: " + n + ".";
                 }
                 if (english.startsWith("On · ") && english.endsWith(" titles from the TV's apps, 3 new ones every hour.")) {
                     String n = english.substring(5, english.length() - " titles from the TV's apps, 3 new ones every hour.".length());
